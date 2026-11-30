@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"strconv"
@@ -18,6 +19,7 @@ const (
 	DefaultMaxMessageBytes = 10 * 1024 * 1024
 	DefaultAuthTimeout     = 5 * time.Second
 	DefaultPingInterval    = 25 * time.Second
+	DefaultLogLevel        = "info"
 )
 
 // Config holds immutable server runtime settings.
@@ -30,6 +32,7 @@ type Config struct {
 	MaxMessageBytes int64
 	AuthTimeout     time.Duration
 	PingInterval    time.Duration
+	LogLevel        string
 }
 
 // Load parses environment variables and CLI flags into a validated Config.
@@ -40,6 +43,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		MaxMessageBytes: DefaultMaxMessageBytes,
 		AuthTimeout:     DefaultAuthTimeout,
 		PingInterval:    DefaultPingInterval,
+		LogLevel:        DefaultLogLevel,
 	}
 
 	if v := strings.TrimSpace(getenv("PI_REMOTE_ADDR")); v != "" {
@@ -82,6 +86,9 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		}
 		cfg.PingInterval = d
 	}
+	if v := strings.TrimSpace(getenv("PI_REMOTE_LOG_LEVEL")); v != "" {
+		cfg.LogLevel = strings.ToLower(v)
+	}
 
 	var originsFlag string
 	fs := flag.NewFlagSet("pi-remote-server", flag.ContinueOnError)
@@ -94,6 +101,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	fs.Int64Var(&cfg.MaxMessageBytes, "max-message-bytes", cfg.MaxMessageBytes, "Maximum WebSocket message size in bytes")
 	fs.DurationVar(&cfg.AuthTimeout, "auth-timeout", cfg.AuthTimeout, "Initial WebSocket authentication frame timeout")
 	fs.DurationVar(&cfg.PingInterval, "ping-interval", cfg.PingInterval, "WebSocket ping interval")
+	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level (debug, info, warn, error)")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)
@@ -138,7 +146,26 @@ func (c Config) Validate() error {
 	if c.PingInterval <= 0 {
 		return errors.New("ping-interval must be > 0")
 	}
+	switch strings.ToLower(strings.TrimSpace(c.LogLevel)) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("invalid log-level %q (must be debug, info, warn, or error)", c.LogLevel)
+	}
 	return nil
+}
+
+// ParseLogLevel converts Config.LogLevel into slog.Level.
+func (c Config) ParseLogLevel() slog.Level {
+	switch strings.ToLower(strings.TrimSpace(c.LogLevel)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 func splitCSV(raw string) []string {

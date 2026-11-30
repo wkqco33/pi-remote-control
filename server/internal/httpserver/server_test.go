@@ -206,3 +206,50 @@ func TestPeerOverflowClosesOnlyWhenRequested(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentRejectsUnsupportedProtocolVersion(t *testing.T) {
+	cfg := config.Config{
+		Addr:            "127.0.0.1:0",
+		ServerToken:     "secret-token",
+		RingBufferSize:  8,
+		MaxMessageBytes: 1024 * 1024,
+		AuthTimeout:     2 * time.Second,
+		PingInterval:    5 * time.Second,
+	}
+	srv := New(cfg, hub.New(cfg.RingBufferSize), testLogger())
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/agent"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	defer conn.Close()
+
+	hello, err := protocol.NewEnvelope(protocol.TypeAgentHello, "s1", protocol.AgentHelloPayload{
+		ServerToken:     "secret-token",
+		SessionID:       "s1",
+		Host:            "h1",
+		Cwd:             "/tmp",
+		ProtocolVersion: 999,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.WriteJSON(hello); err != nil {
+		t.Fatal(err)
+	}
+
+	var resp protocol.Envelope
+	if err := conn.ReadJSON(&resp); err != nil {
+		t.Fatalf("expected error envelope, got %v", err)
+	}
+	if resp.Type != protocol.TypeError {
+		t.Fatalf("expected error type, got %s", resp.Type)
+	}
+	errPayload, err := protocol.DecodePayload[protocol.ErrorPayload](resp.Payload)
+	if err != nil || errPayload.Code != "unsupported_protocol" {
+		t.Fatalf("expected unsupported_protocol, got %#v (err=%v)", errPayload, err)
+	}
+}

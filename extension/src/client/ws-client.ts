@@ -3,6 +3,7 @@
  * Uses Node 22+ built-in WebSocket (zero runtime npm dependencies).
  */
 
+import { formatError, type DiagnosticLogger } from "../core/logger.js";
 import { PROTOCOL_VERSION, parseServerEnvelope, type AgentState, type ServerInboundMessage, type WireEnvelope } from "../core/protocol.js";
 import type { ConnectionStatus } from "../core/status.js";
 
@@ -12,7 +13,7 @@ export interface WebSocketLike {
 	close(code?: number, reason?: string): void;
 	addEventListener(type: "open", listener: () => void): void;
 	addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-	addEventListener(type: "close", listener: () => void): void;
+	addEventListener(type: "close", listener: (event?: { code?: number; reason?: string }) => void): void;
 	addEventListener(type: "error", listener: (event: unknown) => void): void;
 }
 
@@ -40,6 +41,7 @@ export interface WsClientOptions {
 	readonly onMessage: (msg: ServerInboundMessage) => void;
 	readonly onStatusChange?: (status: ConnectionStatus, detail?: string) => void;
 	readonly createWebSocket?: WebSocketFactory;
+	readonly logger?: DiagnosticLogger;
 }
 
 const WS_OPEN = 1;
@@ -96,11 +98,15 @@ export class WsClient {
 	}
 
 	send(envelope: WireEnvelope): boolean {
-		if (this.ws === null || this.ws.readyState !== WS_OPEN) return false;
+		if (this.ws === null || this.ws.readyState !== WS_OPEN) {
+			this.opts.logger?.debug("websocket send skipped: socket not open", envelope.type);
+			return false;
+		}
 		try {
 			this.ws.send(JSON.stringify(envelope));
 			return true;
-		} catch {
+		} catch (error) {
+			this.opts.logger?.warn("websocket send failed", `${envelope.type}: ${formatError(error)}`);
 			return false;
 		}
 	}
@@ -118,7 +124,9 @@ export class WsClient {
 		try {
 			sock = this.createWS(this.opts.serverUrl);
 		} catch (error) {
-			this.setStatus("error", error instanceof Error ? error.message : String(error));
+			const msg = formatError(error);
+			this.opts.logger?.error("failed to create websocket", msg);
+			this.setStatus("error", msg);
 			this.scheduleReconnect();
 			return;
 		}
@@ -127,6 +135,7 @@ export class WsClient {
 		sock.addEventListener("open", () => {
 			if (this.ws !== sock || this.stopped) return;
 			this.attempt = 0;
+			this.opts.logger?.info("websocket connected", this.opts.serverUrl);
 			const hello = this.opts.getHello();
 			this.send({
 				type: "agent.hello",
@@ -144,31 +153,42 @@ export class WsClient {
 			if (this.ws !== sock || this.stopped) return;
 			const raw = typeof event.data === "string" ? event.data : String(event.data ?? "");
 			const parsed = parseServerEnvelope(raw);
-			if (!parsed) return;
+			if (!parsed) {
+				this.opts.logger?.warn("ignored malformed server message", raw.slice(0, 120));
+				return;
+			}
 			if (parsed.type === "ping") {
 				this.send({ type: "pong", sessionId: this.opts.getHello().sessionId, ts: Date.now() });
 				return;
 			}
 			if (parsed.type === "error") {
+				this.opts.logger?.warn("relay error frame", `${parsed.code}: ${parsed.message}`);
 				this.setStatus("error", parsed.message);
 			}
 			this.opts.onMessage(parsed);
 		});
 
-		sock.addEventListener("close", () => {
+		sock.addEventListener("close", (event) => {
 			if (this.ws !== sock) return;
 			this.ws = null;
+			const code = typeof event?.code === "number" ? event.code : undefined;
+			const reason = typeof event?.reason === "string" && event.reason ? event.reason : undefined;
+			const detail = code !== undefined ? `code=${code}${reason ? ` reason=${reason}` : ""}` : undefined;
 			if (this.stopped) {
+				this.opts.logger?.info("websocket closed", detail);
 				this.setStatus("disconnected");
 				return;
 			}
-			this.setStatus("disconnected");
+			this.opts.logger?.warn("websocket disconnected unexpectedly", detail);
+			this.setStatus("disconnected", detail);
 			this.scheduleReconnect();
 		});
 
-		sock.addEventListener("error", () => {
+		sock.addEventListener("error", (event) => {
 			if (this.ws !== sock || this.stopped) return;
-			this.setStatus("error", "websocket connection error");
+			const detail = extractWSErrorDetail(event);
+			this.opts.logger?.error("websocket error", detail);
+			this.setStatus("error", detail);
 		});
 	}
 
@@ -176,6 +196,7 @@ export class WsClient {
 		if (this.stopped || this.reconnectTimer !== null) return;
 		const exp = Math.min(this.opts.reconnectMaxMs, this.opts.reconnectBaseMs * 2 ** this.attempt);
 		this.attempt += 1;
+		this.opts.logger?.debug("scheduling websocket reconnect", `attempt=${this.attempt} delayMs=${exp}`);
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;
 			this.connect();
@@ -184,4 +205,13 @@ export class WsClient {
 			this.reconnectTimer.unref();
 		}
 	}
+}
+
+function extractWSErrorDetail(event: unknown): string {
+	if (event && typeof event === "object") {
+		const rec = event as { message?: unknown; error?: unknown };
+		if (rec.error instanceof Error && rec.error.message) return rec.error.message;
+		if (typeof rec.message === "string" && rec.message) return rec.message;
+	}
+	return "websocket connection error";
 }

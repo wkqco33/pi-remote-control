@@ -116,8 +116,10 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	ip := remoteIP(r)
 	origin := browserOrigin(r)
 	if origin == "" {
+		s.logger.Warn("browser auth origin rejected", "remoteAddr", ip, "origin", r.Header.Get("Origin"), "host", r.Host)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -132,14 +134,30 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 		cookie.MaxAge = -1
 		cookie.Expires = time.Unix(0, 0)
 		http.SetCookie(w, &cookie)
-	} else if !tokenMatches(s.cfg.ServerToken, extractBearerToken(r), s.cfg.DevNoAuth) {
-		http.Error(w, "invalid server token", http.StatusUnauthorized)
-		return
-	} else if s.cfg.ServerToken != "" {
-		cookie.MaxAge = int(browserAuthTTL / time.Second)
-		cookie.Expires = time.Now().Add(browserAuthTTL)
-		cookie.Value = newBrowserAuthValue(s.cfg.ServerToken, origin, cookie.Expires)
-		http.SetCookie(w, &cookie)
+		s.logger.Info("browser signed out", "remoteAddr", ip, "origin", origin)
+	} else {
+		if !s.limiter.allow(ip) {
+			s.rateLimited.Add(1)
+			s.logger.Warn("browser auth rate limited", "remoteAddr", ip, "origin", origin)
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
+			return
+		}
+		if !tokenMatches(s.cfg.ServerToken, extractBearerToken(r), s.cfg.DevNoAuth) {
+			s.authFailures.Add(1)
+			s.limiter.recordFailure(ip)
+			s.logger.Warn("browser auth failed", "remoteAddr", ip, "origin", origin)
+			http.Error(w, "invalid server token", http.StatusUnauthorized)
+			return
+		}
+		s.limiter.reset(ip)
+		if s.cfg.ServerToken != "" {
+			cookie.MaxAge = int(browserAuthTTL / time.Second)
+			cookie.Expires = time.Now().Add(browserAuthTTL)
+			cookie.Value = newBrowserAuthValue(s.cfg.ServerToken, origin, cookie.Expires)
+			http.SetCookie(w, &cookie)
+		}
+		s.logger.Info("browser signed in", "remoteAddr", ip, "origin", origin)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

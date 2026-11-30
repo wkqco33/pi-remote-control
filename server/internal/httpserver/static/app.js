@@ -212,8 +212,14 @@
     }
     const view = views.get(env.sessionId);
     if (env.type === "error") {
-      if (view) conversation.appendMessage(view, "system", payload.message || "Relay error");
-      if (view === active) renderActive();
+      const target = view || active;
+      const msg = payload.message || "Relay error";
+      if (target) {
+        conversation.appendMessage(target, "system", msg);
+        if (target === active) renderActive();
+      } else {
+        label("active-session-sub", `Error: ${msg}`);
+      }
       return;
     }
     if (!view) return;

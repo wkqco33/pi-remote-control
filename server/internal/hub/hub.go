@@ -91,7 +91,17 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 	clients := h.snapshotClientsLocked()
 	h.broadcastSessionsUpdate(clients, sessions)
 	h.mu.Unlock()
+	if exists && h.onAgentReplace != nil {
+		h.onAgentReplace(hello.SessionID)
+	}
 	return gen
+}
+
+// SetOnAgentReplace sets an optional callback invoked when a sessionId is replaced by a new agent connection.
+func (h *Hub) SetOnAgentReplace(fn func(sessionID string)) {
+	h.mu.Lock()
+	h.onAgentReplace = fn
+	h.mu.Unlock()
 }
 
 // UnregisterAgent removes an agent if its generation matches the active one.
@@ -304,7 +314,16 @@ func (h *Hub) HandleClientCommand(clientID string, env protocol.Envelope) {
 	if env.TS == 0 {
 		env.TS = time.Now().UnixMilli()
 	}
-	agent.send(env)
+	if !agent.send(env) {
+		h.sendErrorToClient(clientID, sessionID, "agent_busy", "target pi session is temporarily busy")
+	}
+}
+
+// ClientCount returns the number of currently connected clients.
+func (h *Hub) ClientCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients)
 }
 
 // ListSessions returns a sorted snapshot of active sessions.

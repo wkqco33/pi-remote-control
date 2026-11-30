@@ -5,6 +5,7 @@
 
 import type { RemoteControlConfig } from "../config.js";
 import type { CommandInfo } from "../core/commands.js";
+import { formatError, type DiagnosticLogger } from "../core/logger.js";
 import { createChallenge, formatChallengeCode, verifyChallenge, type PendingChallenge } from "../core/pairing.js";
 import type { DeliverMode, HistoryItem, PromptImage, ServerInboundMessage, WireEnvelope } from "../core/protocol.js";
 import { redactSecrets } from "../core/redact.js";
@@ -73,12 +74,14 @@ export class RemoteBridge {
 	private runningTool?: string;
 	private pendingDelta?: PendingDelta;
 	private readonly prompts: PromptRouter;
+	private readonly logger?: DiagnosticLogger;
 	private lastError?: string;
 
-	constructor(options: { config: RemoteControlConfig; host: RemoteHost; sink: TransportSink }) {
+	constructor(options: { config: RemoteControlConfig; host: RemoteHost; sink: TransportSink; logger?: DiagnosticLogger }) {
 		this.config = options.config;
 		this.host = options.host;
 		this.sink = options.sink;
+		this.logger = options.logger;
 		this.prompts = new PromptRouter({
 			config: this.config,
 			host: this.host,
@@ -105,7 +108,7 @@ export class RemoteBridge {
 	}
 
 	onConnectionStatus(status: ConnectionStatus, detail?: string): void {
-		if (status === "error" && detail) {
+		if ((status === "error" || status === "disconnected") && detail) {
 			this.lastError = detail;
 		} else if (status === "connected") {
 			this.lastError = undefined;
@@ -151,6 +154,16 @@ export class RemoteBridge {
 	}
 
 	async handleServerMessage(msg: ServerInboundMessage): Promise<void> {
+		try {
+			await this.dispatchServerMessage(msg);
+		} catch (error) {
+			const detail = formatError(error);
+			this.logger?.error(`failed to handle ${msg.type}`, detail);
+			this.host.notify(`[remote] failed to handle ${msg.type}: ${detail}`, "error");
+		}
+	}
+
+	private async dispatchServerMessage(msg: ServerInboundMessage): Promise<void> {
 		switch (msg.type) {
 			case "history.request": {
 				const { clientId } = msg;
@@ -266,7 +279,11 @@ export class RemoteBridge {
 	/** Every other frame goes out after the buffered text so the order is preserved. */
 	private send(envelope: WireEnvelope): boolean {
 		this.flushDeltas();
-		return this.sink.send(envelope);
+		const ok = this.sink.send(envelope);
+		if (!ok) {
+			this.logger?.warn("dropped outbound frame", envelope.type);
+		}
+		return ok;
 	}
 
 	emitStreamEnd(text: string): void {
@@ -297,13 +314,19 @@ export class RemoteBridge {
 	}
 
 	async emitDigest(): Promise<void> {
-		const markdown = await this.host.getDigest();
-		this.send({
-			type: "digest.snapshot",
-			sessionId: this.host.sessionId,
-			ts: this.host.now(),
-			payload: { markdown: redactSecrets(markdown) },
-		});
+		try {
+			const markdown = await this.host.getDigest();
+			this.send({
+				type: "digest.snapshot",
+				sessionId: this.host.sessionId,
+				ts: this.host.now(),
+				payload: { markdown: redactSecrets(markdown) },
+			});
+		} catch (error) {
+			const detail = formatError(error);
+			this.logger?.error("failed to build work digest", detail);
+			this.host.notify(`[remote] failed to build digest: ${detail}`, "error");
+		}
 	}
 
 	requestWebApproval(toolCallId: string, toolName: string): Promise<ApprovalOutcome> {

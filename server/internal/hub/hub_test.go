@@ -225,3 +225,28 @@ func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
 		t.Fatalf("catalog must not enter the replay buffer, lastSeq=%d", got)
 	}
 }
+
+func TestHandleClientCommandReportsAgentBusyWhenSendFails(t *testing.T) {
+	h := New(8)
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return false })
+
+	var clientErrs []protocol.ErrorPayload
+	h.RegisterClient("c1", func(env protocol.Envelope) bool {
+		if env.Type == protocol.TypeError {
+			if p, err := protocol.DecodePayload[protocol.ErrorPayload](env.Payload); err == nil {
+				clientErrs = append(clientErrs, p)
+			}
+		}
+		return true
+	})
+
+	cmdEnv, err := protocol.NewEnvelope(protocol.TypePromptSend, "s1", protocol.PromptSendPayload{Text: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.HandleClientCommand("c1", cmdEnv)
+
+	if len(clientErrs) != 1 || clientErrs[0].Code != "agent_busy" {
+		t.Fatalf("expected agent_busy error, got %#v", clientErrs)
+	}
+}

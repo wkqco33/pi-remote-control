@@ -6,7 +6,7 @@ class FakeWebSocket implements WebSocketLike {
 	sent: string[] = [];
 	private listeners = new Map<string, Array<(ev: unknown) => void>>();
 
-	addEventListener(type: string, listener: (ev: { data: unknown }) => void): void {
+	addEventListener(type: string, listener: (...args: never[]) => void): void {
 		const list = this.listeners.get(type) ?? [];
 		list.push(listener as (ev: unknown) => void);
 		this.listeners.set(type, list);

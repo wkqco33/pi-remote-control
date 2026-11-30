@@ -84,6 +84,7 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "bad max bytes", args: []string{"--dev-no-auth", "--max-message-bytes", "512"}},
 		{name: "bad auth timeout", args: []string{"--dev-no-auth", "--auth-timeout", "0s"}},
 		{name: "bad ping interval", args: []string{"--dev-no-auth", "--ping-interval", "-1s"}},
+		{name: "bad log level", args: []string{"--dev-no-auth", "--log-level", "trace"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,5 +92,15 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestParseLogLevel(t *testing.T) {
+	cfg, err := Load([]string{"--dev-no-auth", "--log-level", "debug"}, func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.ParseLogLevel().String() != "DEBUG" {
+		t.Fatalf("expected DEBUG level, got %s", cfg.ParseLogLevel())
 	}
 }

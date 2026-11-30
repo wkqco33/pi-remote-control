@@ -2,12 +2,14 @@ package httpserver
 
 import (
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -24,19 +26,32 @@ const (
 
 // Server serves the embedded Web UI, REST endpoints, and WebSocket relays.
 type Server struct {
-	cfg    config.Config
-	hub    *hub.Hub
-	logger *slog.Logger
-	mux    *http.ServeMux
+	cfg           config.Config
+	hub           *hub.Hub
+	logger        *slog.Logger
+	mux           *http.ServeMux
+	limiter       *authLimiter
+	startedAt     time.Time
+	authFailures  atomic.Uint64
+	rateLimited   atomic.Uint64
+	droppedFrames atomic.Uint64
 }
 
 func New(cfg config.Config, h *hub.Hub, logger *slog.Logger) *Server {
-	s := &Server{
-		cfg:    cfg,
-		hub:    h,
-		logger: logger,
-		mux:    http.NewServeMux(),
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	s := &Server{
+		cfg:       cfg,
+		hub:       h,
+		logger:    logger,
+		mux:       http.NewServeMux(),
+		limiter:   newAuthLimiter(defaultAuthFailureLimit, defaultAuthFailureWindow),
+		startedAt: time.Now(),
+	}
+	h.SetOnAgentReplace(func(sessionID string) {
+		s.logger.Warn("agent connection replaced", "sessionId", sessionID)
+	})
 	s.routes()
 	return s
 }
@@ -75,8 +90,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":   "ok",
-		"sessions": len(s.hub.ListSessions()),
+		"status":    "ok",
+		"sessions":  len(s.hub.ListSessions()),
+		"clients":   s.hub.ClientCount(),
+		"uptimeSec": int64(time.Since(s.startedAt).Seconds()),
+		"metrics": map[string]uint64{
+			"authFailures":  s.authFailures.Load(),
+			"rateLimited":   s.rateLimited.Load(),
+			"droppedFrames": s.droppedFrames.Load(),
+		},
 	})
 }
 
@@ -86,10 +108,22 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	ip := remoteIP(r)
+	if !s.limiter.allow(ip) {
+		s.rateLimited.Add(1)
+		s.logger.Warn("sessions api rate limited", "remoteAddr", ip)
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limited"})
+		return
+	}
 	if !tokenMatches(s.cfg.ServerToken, extractBearerToken(r), s.cfg.DevNoAuth) {
+		s.authFailures.Add(1)
+		s.limiter.recordFailure(ip)
+		s.logger.Warn("sessions api unauthorized", "remoteAddr", ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	s.limiter.reset(ip)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessions": s.hub.ListSessions(),
 	})
@@ -122,35 +156,59 @@ func (s *Server) upgrader() websocket.Upgrader {
 }
 
 func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
+	ip := remoteIP(r)
 	up := s.upgrader()
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
+		s.logger.Warn("agent websocket upgrade failed", "remoteAddr", ip, "error", err.Error())
 		return
 	}
 	defer conn.Close()
+
+	if !s.limiter.allow(ip) {
+		s.rateLimited.Add(1)
+		s.logger.Warn("agent websocket rate limited", "remoteAddr", ip)
+		s.sendWSError(conn, "", "rate_limited", "too many authentication failures")
+		return
+	}
 
 	conn.SetReadLimit(s.cfg.MaxMessageBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.AuthTimeout))
 
 	var helloEnv protocol.Envelope
 	if err := conn.ReadJSON(&helloEnv); err != nil || helloEnv.Type != protocol.TypeAgentHello {
+		s.logger.Warn("agent hello invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "auth_required", "expected agent.hello first frame")
 		return
 	}
 	hello, err := protocol.DecodePayload[protocol.AgentHelloPayload](helloEnv.Payload)
 	if err != nil || hello.SessionID == "" {
+		s.logger.Warn("agent hello payload invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "invalid_hello", "invalid agent.hello payload")
 		return
 	}
+	if hello.ProtocolVersion != 0 && hello.ProtocolVersion != protocol.ProtocolVersion {
+		s.logger.Warn("agent unsupported protocol version", "sessionId", hello.SessionID, "protocolVersion", hello.ProtocolVersion, "remoteAddr", ip)
+		s.sendWSError(conn, hello.SessionID, "unsupported_protocol", "unsupported protocol version")
+		return
+	}
 	if !tokenMatches(s.cfg.ServerToken, hello.ServerToken, s.cfg.DevNoAuth) {
+		s.authFailures.Add(1)
+		s.limiter.recordFailure(ip)
+		s.logger.Warn("agent auth failed", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
 		s.sendWSError(conn, hello.SessionID, "unauthorized", "invalid server token")
 		return
 	}
+	s.limiter.reset(ip)
 	_ = conn.SetReadDeadline(time.Time{})
 
 	peer := newWSPeer(conn, s.cfg.PingInterval, agentQueueSize)
+	peer.logger = s.logger
+	peer.role = "agent"
+	peer.id = hello.SessionID
+	peer.onDrop = func() { s.droppedFrames.Add(1) }
 	gen := s.hub.RegisterAgent(hello, peer.enqueue)
-	s.logger.Info("agent connected", "sessionId", hello.SessionID, "host", hello.Host)
+	s.logger.Info("agent connected", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
 	defer func() {
 		peer.close()
 		s.hub.UnregisterAgent(hello.SessionID, gen, "connection closed")
@@ -168,6 +226,11 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		var env protocol.Envelope
 		if err := conn.ReadJSON(&env); err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+				s.logger.Warn("agent read error", "sessionId", hello.SessionID, "error", err.Error())
+			} else {
+				s.logger.Debug("agent read loop ended", "sessionId", hello.SessionID, "error", err.Error())
+			}
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.PingInterval * 2))
@@ -182,23 +245,34 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
+	ip := remoteIP(r)
 	up := s.upgrader()
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
+		s.logger.Warn("client websocket upgrade failed", "remoteAddr", ip, "error", err.Error())
 		return
 	}
 	defer conn.Close()
+
+	if !s.limiter.allow(ip) {
+		s.rateLimited.Add(1)
+		s.logger.Warn("client websocket rate limited", "remoteAddr", ip)
+		s.sendWSError(conn, "", "rate_limited", "too many authentication failures")
+		return
+	}
 
 	conn.SetReadLimit(s.cfg.MaxMessageBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.AuthTimeout))
 
 	var helloEnv protocol.Envelope
 	if err := conn.ReadJSON(&helloEnv); err != nil || helloEnv.Type != protocol.TypeClientHello {
+		s.logger.Warn("client hello invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "auth_required", "expected client.hello first frame")
 		return
 	}
 	hello, err := protocol.DecodePayload[protocol.ClientHelloPayload](helloEnv.Payload)
 	if err != nil || strings.TrimSpace(hello.ClientID) == "" {
+		s.logger.Warn("client hello payload invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "invalid_hello", "invalid client.hello payload")
 		return
 	}
@@ -209,6 +283,9 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			cookie, expires = verifyBrowserAuth(r, s.cfg.ServerToken, time.Now())
 		}
 		if expires.IsZero() {
+			s.authFailures.Add(1)
+			s.limiter.recordFailure(ip)
+			s.logger.Warn("client auth failed", "clientId", hello.ClientID, "remoteAddr", ip)
 			s.sendWSError(conn, "", "unauthorized", "invalid server token")
 			return
 		}
@@ -216,13 +293,18 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 		timer := time.AfterFunc(time.Until(expires), func() { _ = conn.Close() })
 		defer timer.Stop()
 	}
+	s.limiter.reset(ip)
 	_ = conn.SetReadDeadline(time.Time{})
 
 	peer := newWSPeer(conn, s.cfg.PingInterval, clientQueueSize)
+	peer.logger = s.logger
+	peer.role = "client"
+	peer.id = hello.ClientID
+	peer.onDrop = func() { s.droppedFrames.Add(1) }
 	// A silently dropped event cannot be recovered; reconnecting replays it.
 	peer.closeOnOverflow = true
 	gen, welcome := s.hub.RegisterClient(hello.ClientID, peer.enqueue)
-	s.logger.Info("client connected", "clientId", hello.ClientID)
+	s.logger.Info("client connected", "clientId", hello.ClientID, "remoteAddr", ip)
 	defer func() {
 		peer.close()
 		s.hub.UnregisterClient(hello.ClientID, gen)
@@ -244,6 +326,11 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		var env protocol.Envelope
 		if err := conn.ReadJSON(&env); err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+				s.logger.Warn("client read error", "clientId", hello.ClientID, "error", err.Error())
+			} else {
+				s.logger.Debug("client read loop ended", "clientId", hello.ClientID, "error", err.Error())
+			}
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.PingInterval * 2))
@@ -255,14 +342,18 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			}
 		case protocol.TypeSessionSubscribe:
 			sub, err := protocol.DecodePayload[protocol.SessionSubscribePayload](env.Payload)
-			if err == nil && sub.SessionID != "" {
-				s.hub.Subscribe(hello.ClientID, sub.SessionID, sub.LastSeq)
+			if err != nil || sub.SessionID == "" {
+				s.logger.Warn("invalid session.subscribe payload", "clientId", hello.ClientID, "error", errString(err))
+				continue
 			}
+			s.hub.Subscribe(hello.ClientID, sub.SessionID, sub.LastSeq)
 		case protocol.TypeSessionUnsub:
 			sub, err := protocol.DecodePayload[protocol.SessionSubscribePayload](env.Payload)
-			if err == nil && sub.SessionID != "" {
-				s.hub.Unsubscribe(hello.ClientID, sub.SessionID)
+			if err != nil || sub.SessionID == "" {
+				s.logger.Warn("invalid session.unsubscribe payload", "clientId", hello.ClientID, "error", errString(err))
+				continue
 			}
+			s.hub.Unsubscribe(hello.ClientID, sub.SessionID)
 		default:
 			s.hub.HandleClientCommand(hello.ClientID, env)
 		}
@@ -285,6 +376,13 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 type wsPeer struct {
 	closeOnOverflow bool
 
@@ -293,6 +391,10 @@ type wsPeer struct {
 	out          chan protocol.Envelope
 	closeOnce    sync.Once
 	done         chan struct{}
+	logger       *slog.Logger
+	role         string
+	id           string
+	onDrop       func()
 }
 
 func newWSPeer(conn *websocket.Conn, pingInterval time.Duration, queueSize int) *wsPeer {
@@ -314,6 +416,12 @@ func (p *wsPeer) enqueue(env protocol.Envelope) bool {
 	case p.out <- env:
 		return true
 	default:
+		if p.onDrop != nil {
+			p.onDrop()
+		}
+		if p.logger != nil {
+			p.logger.Warn("websocket send queue full, dropping frame", "role", p.role, "id", p.id, "type", env.Type, "closeOnOverflow", p.closeOnOverflow)
+		}
 		// Slow consumer: never block the hub lock or other peers.
 		if p.closeOnOverflow {
 			p.close()
@@ -341,12 +449,18 @@ func (p *wsPeer) writeLoop() {
 		case env := <-p.out:
 			_ = p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := p.conn.WriteJSON(env); err != nil {
+				if p.logger != nil {
+					p.logger.Debug("websocket write failed", "role", p.role, "id", p.id, "error", err.Error())
+				}
 				_ = p.conn.Close()
 				return
 			}
 		case <-ticker.C:
 			_ = p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := p.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				if p.logger != nil {
+					p.logger.Debug("websocket ping failed", "role", p.role, "id", p.id, "error", err.Error())
+				}
 				_ = p.conn.Close()
 				return
 			}

@@ -37,11 +37,19 @@ export class PromptRouter {
 			await this.runBuiltin(clientId, route.name, route.args, Boolean(images?.length));
 			return;
 		}
-		const validImages = this.acceptImages(images);
+		const { accepted, dropped } = this.acceptImages(images);
+		if (dropped > 0) {
+			const msg = `Excluded ${dropped} image(s) exceeding limits (max ${this.options.config.maxImages} images, ${Math.round(this.options.config.maxImageBytes / (1024 * 1024))}MB each).`;
+			if (!route.text.trim() && accepted.length === 0) {
+				this.emitResult("image", { ok: false, message: msg });
+				return;
+			}
+			this.emitResult("image", { ok: true, message: msg });
+		}
 		host.sendPrompt(route.text, {
 			...(route.kind === "expand" ? { expandPromptTemplates: true } : {}),
 			...(deliverAs ? { deliverAs } : {}),
-			...(validImages.length > 0 ? { images: validImages } : {}),
+			...(accepted.length > 0 ? { images: accepted } : {}),
 		});
 	}
 
@@ -90,9 +98,10 @@ export class PromptRouter {
 		}
 	}
 
-	private acceptImages(images: readonly PromptImage[] = []): PromptImage[] {
+	private acceptImages(images: readonly PromptImage[] = []): { accepted: PromptImage[]; dropped: number } {
 		const { maxImages, maxImageBytes } = this.options.config;
-		return images.slice(0, maxImages).filter((image) => Math.ceil((image.data.length * 3) / 4) <= maxImageBytes);
+		const accepted = images.slice(0, maxImages).filter((image) => Math.ceil((image.data.length * 3) / 4) <= maxImageBytes);
+		return { accepted, dropped: images.length - accepted.length };
 	}
 
 	private emitResult(command: string, result: CommandResult): void {

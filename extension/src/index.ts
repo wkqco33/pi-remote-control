@@ -17,6 +17,7 @@ import {
 import { loadExtensionConfig } from "./config-loader.js";
 import { buildWorkDigest, parseGitBranch, parseGitNumstat } from "./core/digest.js";
 import { buildHistorySnapshot, type RawSessionEntry } from "./core/history.js";
+import { formatError, formatLogEntries, RingLogger } from "./core/logger.js";
 import { formatFooterLabel, formatStatusReport } from "./core/status.js";
 import {
 	decideRemoteToolAccess,
@@ -72,6 +73,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 	let sessionCtx: ExtensionContext | null = null;
 	let wsClient: WsClient | null = null;
 	let bridge: RemoteBridge | null = null;
+	const logger = new RingLogger({ capacity: 200 });
 	let remoteTurn = false;
 	let lastPrompt = "";
 	let lastReply = "";
@@ -105,7 +107,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 	}
 
 	pi.registerCommand("remote", {
-		description: "Control pi-remote-control relay connection (status, disconnect, digest, auto, help)",
+		description: "Control pi-remote-control relay connection (status, logs, disconnect, digest, auto, help)",
 		handler: async (args, ctx) => {
 			const [sub = "status", value] = args.trim().split(/\s+/).filter(Boolean);
 			if (sub === "status" || sub === "doctor") {
@@ -114,6 +116,12 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 					return;
 				}
 				ctx.ui.notify(formatStatusReport(bridge.statusSnapshot()), "info");
+				return;
+			}
+			if (sub === "logs") {
+				const count = value ? Number.parseInt(value, 10) : 25;
+				const limit = Number.isFinite(count) && count > 0 ? count : 25;
+				ctx.ui.notify(formatLogEntries(logger.recent(limit)), "info");
 				return;
 			}
 			if (sub === "disconnect") {
@@ -134,7 +142,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 				bridge.setAutoApprove(value === "on", "local terminal");
 				return;
 			}
-			ctx.ui.notify("Usage: /remote [status|doctor|digest|disconnect|auto on|auto off]", "info");
+			ctx.ui.notify("Usage: /remote [status|doctor|logs [n]|digest|disconnect|auto on|auto off]", "info");
 		},
 	});
 
@@ -235,7 +243,8 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 				try {
 					const entries = ctx.sessionManager.getEntries() as unknown as RawSessionEntry[];
 					return buildHistorySnapshot(entries, { busy: !ctx.isIdle() });
-				} catch {
+				} catch (error) {
+					logger.warn("failed to read session history", formatError(error));
 					return [];
 				}
 			},
@@ -262,6 +271,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 			serverUrl: config.serverUrl,
 			reconnectBaseMs: config.reconnectBaseMs,
 			reconnectMaxMs: config.reconnectMaxMs,
+			logger,
 			getHello: () => ({
 				serverToken,
 				sessionId: host.sessionId,
@@ -276,18 +286,23 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 				...(EXTENSION_VERSION ? { extensionVersion: EXTENSION_VERSION } : {}),
 			}),
 			onMessage: (msg) => {
-				void bridge?.handleServerMessage(msg);
+				void bridge?.handleServerMessage(msg).catch((error) => {
+					const detail = formatError(error);
+					logger.error("unhandled server message error", detail);
+					ctx.ui.notify(`[remote] internal error: ${detail}`, "error");
+				});
 			},
 			onStatusChange: (status, detail) => {
 				bridge?.onConnectionStatus(status, detail);
 			},
 		});
 
-		bridge = new RemoteBridge({ config, host, sink: wsClient });
+		bridge = new RemoteBridge({ config, host, sink: wsClient, logger });
 		wsClient.start();
 		ctx.ui.setStatus(EXTENSION_KEY, formatFooterLabel(wsClient.currentStatus, 0));
 
 		if (warnings.length > 0) {
+			for (const w of warnings) logger.warn("config warning", w);
 			ctx.ui.notify(`[remote] ${warnings.join("; ")}`, "warning");
 		}
 	});
