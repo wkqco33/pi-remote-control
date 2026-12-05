@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 웹 UI에 색상 테마 선택을 추가했습니다(사이드바 하단 `Theme`). System(기본, OS 설정 따름)·Light·Dark·Slate·Ocean·Sepia·GitHub Dark·High contrast를 고를 수 있고 선택은 브라우저 `localStorage`에 저장됩니다. 모든 테마는 WCAG AA 명암비(High contrast는 본문 7:1)를 테스트로 확인합니다.
+
 ## 0.5.0 - 2026-12-05
 
 - 웹 상단에 사고 수준(thinking) 드롭다운을 추가했습니다. `/thinking <level>` 경로를 그대로 사용하며, `agent.hello`와 `session.state`에 `thinkingLevel`이 추가되고 로컬에서 바뀌면 상태를 다시 보냅니다.

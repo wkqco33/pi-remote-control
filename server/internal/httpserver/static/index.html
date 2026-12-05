@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>pi remote</title>
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/bootstrap-grid.min.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -24,6 +25,10 @@
         <input id="session-filter" class="session-filter" type="search" placeholder="Find a session" autocomplete="off" />
       </div>
       <nav class="session-list" id="session-list" aria-labelledby="sessions-heading"></nav>
+      <div class="sidebar-theme d-flex align-items-center justify-content-between">
+        <label for="theme-select">Theme</label>
+        <select id="theme-select" class="select-sm theme-select"></select>
+      </div>
       <div class="sidebar-footer d-flex align-items-center justify-content-between">
         <div class="connection d-flex align-items-center" role="status">
           <span class="brand-dot" id="conn-dot" aria-hidden="true"></span>

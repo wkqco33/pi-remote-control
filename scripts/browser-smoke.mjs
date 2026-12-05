@@ -256,6 +256,23 @@ async function run() {
 	);
 	step("UI followed to smoke-two and shows the new-session notice");
 
+	// Theme: choose GitHub Dark, check the tokens apply, then survive a reload.
+	const themeState = `({n: document.getElementById('theme-select').options.length, value: document.getElementById('theme-select').value, theme: document.documentElement.dataset.theme, canvas: getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()})`;
+	const initialTheme = await ev(themeState);
+	if (initialTheme.n !== 8 || initialTheme.value !== "system" || !["light", "dark"].includes(initialTheme.theme)) {
+		throw new Error(`unexpected initial theme state: ${JSON.stringify(initialTheme)}`);
+	}
+	await ev(`(() => { const s = document.getElementById('theme-select'); s.value = 'github-dark'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
+	const chosen = await ev(themeState);
+	if (chosen.theme !== "github-dark" || chosen.canvas !== "#0d1117") throw new Error(`theme not applied: ${JSON.stringify(chosen)}`);
+	await page.navigate(`${base}/`);
+	await waitFor("theme persists after reload", async () => {
+		const s = await ev(themeState);
+		return s.theme === "github-dark" && s.value === "github-dark";
+	});
+	await ev(`(() => { const s = document.getElementById('theme-select'); s.value = 'system'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
+	step("theme select applies GitHub Dark, persists across reload, and returns to system");
+
 	if (page.errors.length) throw new Error(`browser console errors:\n${page.errors.join("\n")}`);
 	step("no console errors");
 }
