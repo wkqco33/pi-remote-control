@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-05
+
 - 웹 상단에 사고 수준(thinking) 드롭다운을 추가했습니다. `/thinking <level>` 경로를 그대로 사용하며, `agent.hello`와 `session.state`에 `thinkingLevel`이 추가되고 로컬에서 바뀌면 상태를 다시 보냅니다.
 - 웹 상단에 컨텍스트 사용량 배지(`ctx 30%`)를 추가했습니다. `session.state`의 `contextUsage`를 쓰며 80% 이상이면 경고 색으로 표시합니다.
 - 로컬 `/resume`, `/fork`로 세션이 교체되어도 웹이 따라갑니다. `agent.hello`에 `replaceReason`, `session.replaced`에 `reason`이 추가됩니다.
