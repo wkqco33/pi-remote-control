@@ -6,7 +6,7 @@ import { RemoteBridge, type RemoteHost, type TransportSink } from "./remote-brid
 function makeHarness(
 	requirePairing = true,
 	remoteUpdate: "off" | "self" | "all" = "off",
-	extra: { idle?: boolean; trusted?: string[] } = {},
+	extra: { idle?: boolean; trusted?: string[]; usage?: { tokens: number | null; contextWindow: number; percent: number | null } } = {},
 ) {
 	const sent: WireEnvelope[] = [];
 	const notices: string[] = [];
@@ -28,6 +28,7 @@ function makeHarness(
 		cwd: "/repo",
 		model: "small",
 		modelRef: "acme/small",
+		...(extra.usage ? { contextUsage: extra.usage } : {}),
 		isIdle: () => extra.idle ?? true,
 		sendPrompt: (text, opts) =>
 			prompts.push({ text, deliverAs: opts?.deliverAs, ...(opts?.expandPromptTemplates ? { expand: true } : {}) }),
@@ -150,6 +151,17 @@ describe("RemoteBridge", () => {
 		const { bridge, sent } = makeHarness(false);
 		bridge.refreshState();
 		expect(sent.at(-1)).toMatchObject({ type: "session.state", payload: { model: "small", modelRef: "acme/small" } });
+	});
+
+	it("reports the thinking level and context usage in session.state", () => {
+		const usage = { tokens: 60_000, contextWindow: 200_000, percent: 30 };
+		const { bridge, sent } = makeHarness(false, "off", { usage });
+		bridge.refreshState();
+		expect(sent.at(-1)).toMatchObject({ payload: { thinkingLevel: "low", contextUsage: usage } });
+
+		const none = makeHarness(false);
+		none.bridge.refreshState();
+		expect(none.sent.at(-1)?.payload).not.toHaveProperty("contextUsage");
 	});
 
 	it("refuses to compact while the agent is working", async () => {

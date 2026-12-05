@@ -2,7 +2,8 @@
   "use strict";
 
   // "New session" button: a two-step inline confirm, then the same `/new` the
-  // composer accepts. The relay later announces the replacement session.
+  // composer accepts. The relay later announces the replacement session, also
+  // after a local /resume or /fork.
 
   const CONFIRM_MS = 4000;
 
@@ -47,5 +48,16 @@
     return activeId === payload.from || lastId === payload.from ? payload.to : "";
   }
 
-  global.PiNewSession = { CONFIRM_MS, supported, enabled, create, isArmed, press, reset, label, followTarget };
+  const NOTICES = {
+    new: "Started a new session.",
+    resume: "Resumed another session.",
+    fork: "Forked the session.",
+  };
+
+  // Text for the system message shown in the followed session; unknown reasons read as /new.
+  function notice(reason) {
+    return Object.hasOwn(NOTICES, reason) ? NOTICES[reason] : NOTICES.new;
+  }
+
+  global.PiNewSession = { CONFIRM_MS, supported, enabled, create, isArmed, press, reset, label, followTarget, notice };
 })(window);

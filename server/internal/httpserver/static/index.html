@@ -42,7 +42,11 @@
           <h1 id="active-session-title" class="session-title">No session selected</h1>
           <div id="active-session-sub" class="session-sub">Connect to a running pi session from the sidebar.</div>
         </div>
-        <select id="model-select" class="select-sm model-select" aria-label="Model" title="Model" disabled></select>
+        <div class="topbar-pickers d-flex align-items-center">
+          <select id="model-select" class="select-sm model-select" aria-label="Model" title="Model" disabled></select>
+          <select id="thinking-select" class="select-sm thinking-select" aria-label="Thinking level" title="Thinking level" hidden disabled></select>
+          <span id="context-badge" class="context-badge" role="status" aria-label="Context usage" hidden></span>
+        </div>
         <div class="topbar-actions d-flex">
           <button id="btn-auto-approve" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" title="Auto-approve tool requests for this session" disabled>Auto-approve: Off</button>
           <button id="btn-digest" class="btn btn-ghost btn-sm" type="button" disabled>Digest</button>
@@ -148,6 +152,8 @@
   <script src="/sessions.js"></script>
   <script src="/commands.js"></script>
   <script src="/model-picker.js"></script>
+  <script src="/thinking-picker.js"></script>
+  <script src="/context-usage.js"></script>
   <script src="/new-session.js"></script>
   <script src="/browser-auth.js"></script>
   <script src="/session-view.js"></script>

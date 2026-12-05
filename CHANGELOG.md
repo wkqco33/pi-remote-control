@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 웹 상단에 사고 수준(thinking) 드롭다운을 추가했습니다. `/thinking <level>` 경로를 그대로 사용하며, `agent.hello`와 `session.state`에 `thinkingLevel`이 추가되고 로컬에서 바뀌면 상태를 다시 보냅니다.
+- 웹 상단에 컨텍스트 사용량 배지(`ctx 30%`)를 추가했습니다. `session.state`의 `contextUsage`를 쓰며 80% 이상이면 경고 색으로 표시합니다.
+- 로컬 `/resume`, `/fork`로 세션이 교체되어도 웹이 따라갑니다. `agent.hello`에 `replaceReason`, `session.replaced`에 `reason`이 추가됩니다.
+- 모델 드롭다운을 제공자(provider)별 그룹으로 나눕니다.
 - 웹에서 새 세션을 시작할 수 있습니다. `/new` 명령과 상단 `New session` 버튼(두 번 눌러 확인)을 추가했고, 웹은 `session.replaced`로 교체된 세션을 따라가며 페어링은 새 세션으로 이어집니다. `agent.hello`에 `previousSessionId`가 추가됩니다.
 - 웹 상단에 모델 드롭다운을 추가했습니다. 기존 `/model provider/id` 경로를 그대로 사용하며, `agent.hello`와 `session.state`에 `modelRef`(`provider/id`)를 더하고 로컬에서 모델이 바뀌면 상태를 다시 보냅니다.
 - 에이전트가 다시 연결되면 웹이 명령·모델 카탈로그를 새로 받습니다.

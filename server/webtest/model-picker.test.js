@@ -6,6 +6,8 @@ const { load } = require("./harness.js");
 
 const catalog = { models: ["acme/small", "acme/large", "other/small"] };
 const picker = () => load("model-picker.js");
+// Option elements of a select, whether or not they sit inside provider groups.
+const optionTexts = (select) => select.children.flatMap((child) => (child.tag === "optgroup" ? child.children : [child])).map((o) => o.textContent);
 
 test("currentRef prefers modelRef, then a unique catalog match", () => {
   const { window } = picker();
@@ -28,7 +30,7 @@ test("render fills the select and disables it while a change is pending", () => 
   const select = element("select");
   const view = { summary: { modelRef: "acme/small" }, catalog };
   window.PiModelPicker.render(select, view, true);
-  assert.deepEqual(select.children.map((o) => o.textContent), catalog.models);
+  assert.deepEqual(optionTexts(select), catalog.models);
   assert.equal(select.value, "acme/small");
   assert.equal(select.disabled, false);
 
@@ -50,7 +52,7 @@ test("render disables the select when uncontrollable or without models", () => {
   assert.equal(select.disabled, true);
   window.PiModelPicker.render(select, { summary: { model: "small" } }, true);
   assert.equal(select.disabled, true);
-  assert.deepEqual(select.children.map((o) => o.textContent), ["small"]);
+  assert.deepEqual(optionTexts(select), ["small"]);
 });
 
 test("choose ignores the current model and repeated picks", () => {
@@ -74,4 +76,22 @@ test("pending choice survives a successful result and settles on the reported mo
   const legacy = { summary: { model: "large" }, catalog, modelPending: "acme/large" };
   window.PiModelPicker.settle(legacy);
   assert.equal(legacy.modelPending, "");
+});
+
+test("groups keep the order in which each provider first appears", () => {
+  const { window } = picker();
+  const groups = window.PiModelPicker.groups(["b/one", "a/one", "b/two", "bare"]);
+  assert.deepEqual(Array.from(groups.map((g) => g.provider)), ["b", "a", ""]);
+  assert.deepEqual(Array.from(groups[0].refs), ["b/one", "b/two"]);
+});
+
+test("render puts models into one optgroup per provider, current model included", () => {
+  const { window, element } = picker();
+  const select = element("select");
+  const view = { summary: { modelRef: "x/new" }, catalog };
+  window.PiModelPicker.render(select, view, true);
+  assert.deepEqual(select.children.map((g) => [g.tag, g.label]), [["optgroup", "x"], ["optgroup", "acme"], ["optgroup", "other"]]);
+  assert.deepEqual(select.children[0].children.map((o) => o.value), ["x/new"]);
+  assert.deepEqual(select.children[1].children.map((o) => o.value), ["acme/small", "acme/large"]);
+  assert.equal(select.value, "x/new");
 });

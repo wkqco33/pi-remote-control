@@ -31,6 +31,7 @@
       view.catalog = null;
       view.catalogRequested = false;
       view.modelPending = "";
+      view.thinkingPending = "";
       view.loading = Boolean(summary);
     }
     view.summary = summary;

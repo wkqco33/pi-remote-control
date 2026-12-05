@@ -11,6 +11,7 @@
   const fileInput = byId("file-input");
   const mode = byId("deliver-mode");
   const modelSelect = byId("model-select");
+  const thinkingSelect = byId("thinking-select");
   const newSessionConfirm = window.PiNewSession.create();
   let newSessionTimer = 0;
   const views = new Map();
@@ -187,6 +188,8 @@
       active.catalogRequested = Boolean(sendTo(active, "commands.request"));
     }
     window.PiModelPicker.render(modelSelect, active, enabled);
+    window.PiThinkingPicker.render(thinkingSelect, active, enabled);
+    window.PiContextUsage.render(byId("context-badge"), active?.summary);
   }
 
   function renderEmptyState() {
@@ -244,8 +247,9 @@
       if (next) {
         selectSession(next);
         // The history snapshot replaces the thread, so add the notice after it arrives.
-        if (active.loading) active.notice = "Started a new session.";
-        else conversation.appendMessage(active, "system", "Started a new session.");
+        const notice = window.PiNewSession.notice(payload.reason);
+        if (active.loading) active.notice = notice;
+        else conversation.appendMessage(active, "system", notice);
         renderActive();
       }
       return;
@@ -306,6 +310,7 @@
         return;
       case "command.result":
         window.PiModelPicker.commandResult(view, payload);
+        window.PiThinkingPicker.commandResult(view, payload);
         if (!conversation.applyEvent(view, env)) return;
         break;
       default:
@@ -362,6 +367,13 @@
     if (!controllable(active)) return;
     const text = window.PiModelPicker.choose(active, modelSelect.value);
     if (text && !sendTo(active, "prompt.send", { text })) active.modelPending = "";
+    renderModel();
+  };
+
+  thinkingSelect.onchange = () => {
+    if (!controllable(active)) return;
+    const text = window.PiThinkingPicker.choose(active, thinkingSelect.value);
+    if (text && !sendTo(active, "prompt.send", { text })) active.thinkingPending = "";
     renderModel();
   };
 

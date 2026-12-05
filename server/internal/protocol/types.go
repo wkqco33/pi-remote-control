@@ -65,19 +65,44 @@ type AgentHelloPayload struct {
 	Branch           string `json:"branch,omitempty"`
 	Model            string `json:"model,omitempty"`
 	ModelRef         string `json:"modelRef,omitempty"`
+	ThinkingLevel    string `json:"thinkingLevel,omitempty"`
 	State            string `json:"state"`
 	RequirePairing   bool   `json:"requirePairing"`
 	AutoApprove      *bool  `json:"autoApprove,omitempty"`
 	ExtensionVersion string `json:"extensionVersion,omitempty"`
-	// PreviousSessionID is set after /new so browsers can follow the replacement.
+	// PreviousSessionID is set after /new, /resume or /fork so browsers can follow the replacement.
 	PreviousSessionID string `json:"previousSessionId,omitempty"`
-	ProtocolVersion   int    `json:"protocolVersion"`
+	// ReplaceReason is one of ReplaceReasons and says which command replaced the session.
+	ReplaceReason   string `json:"replaceReason,omitempty"`
+	ProtocolVersion int    `json:"protocolVersion"`
+}
+
+// ReplaceReasons lists the accepted values of AgentHelloPayload.ReplaceReason.
+var ReplaceReasons = []string{"new", "resume", "fork"}
+
+// ValidReplaceReason reports whether reason is one of ReplaceReasons.
+func ValidReplaceReason(reason string) bool {
+	for _, r := range ReplaceReasons {
+		if r == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // SessionReplacedPayload tells clients that session From was replaced by session To.
 type SessionReplacedPayload struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ContextUsage is the share of the model context window in use. Tokens and
+// Percent are nil right after a compaction, before pi has a new estimate.
+type ContextUsage struct {
+	Tokens        *int64   `json:"tokens"`
+	ContextWindow int64    `json:"contextWindow"`
+	Percent       *float64 `json:"percent"`
 }
 
 type ClientHelloPayload struct {
@@ -93,6 +118,7 @@ type SessionSummary struct {
 	Branch           string `json:"branch,omitempty"`
 	Model            string `json:"model,omitempty"`
 	ModelRef         string `json:"modelRef,omitempty"`
+	ThinkingLevel    string `json:"thinkingLevel,omitempty"`
 	State            string `json:"state"`
 	RunningTool      string `json:"runningTool,omitempty"`
 	RequirePairing   bool   `json:"requirePairing"`
@@ -100,7 +126,8 @@ type SessionSummary struct {
 	LastSeq          uint64 `json:"lastSeq"`
 	ExtensionVersion string `json:"extensionVersion,omitempty"`
 	// AutoApprove is nil for agents that predate agent-side auto-approve.
-	AutoApprove *bool `json:"autoApprove,omitempty"`
+	AutoApprove  *bool         `json:"autoApprove,omitempty"`
+	ContextUsage *ContextUsage `json:"contextUsage,omitempty"`
 }
 
 type ClientWelcomePayload struct {
@@ -118,13 +145,15 @@ type SessionSubscribePayload struct {
 }
 
 type SessionStatePayload struct {
-	State       string `json:"state"`
-	SessionName string `json:"sessionName,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	Model       string `json:"model,omitempty"`
-	ModelRef    string `json:"modelRef,omitempty"`
-	RunningTool string `json:"runningTool,omitempty"`
-	AutoApprove *bool  `json:"autoApprove,omitempty"`
+	State         string        `json:"state"`
+	SessionName   string        `json:"sessionName,omitempty"`
+	Branch        string        `json:"branch,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	ModelRef      string        `json:"modelRef,omitempty"`
+	ThinkingLevel string        `json:"thinkingLevel,omitempty"`
+	RunningTool   string        `json:"runningTool,omitempty"`
+	AutoApprove   *bool         `json:"autoApprove,omitempty"`
+	ContextUsage  *ContextUsage `json:"contextUsage,omitempty"`
 }
 
 type SessionOfflinePayload struct {

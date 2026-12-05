@@ -80,6 +80,7 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 			Branch:           hello.Branch,
 			Model:            hello.Model,
 			ModelRef:         hello.ModelRef,
+			ThinkingLevel:    hello.ThinkingLevel,
 			State:            state,
 			RequirePairing:   hello.RequirePairing,
 			AutoApprove:      hello.AutoApprove,
@@ -245,6 +246,12 @@ func (h *Hub) HandleAgentEvent(sessionID string, env protocol.Envelope) {
 			if st.ModelRef != "" {
 				agent.summary.ModelRef = st.ModelRef
 			}
+			if st.ThinkingLevel != "" {
+				agent.summary.ThinkingLevel = st.ThinkingLevel
+			}
+			if st.ContextUsage != nil {
+				agent.summary.ContextUsage = st.ContextUsage
+			}
 			agent.summary.RunningTool = st.RunningTool
 			if st.AutoApprove != nil {
 				agent.summary.AutoApprove = st.AutoApprove
@@ -392,8 +399,9 @@ func (h *Hub) broadcastSessionReplaced(clients []*clientEntry, hello protocol.Ag
 		return
 	}
 	env, err := protocol.NewEnvelope(protocol.TypeSessionReplaced, hello.SessionID, protocol.SessionReplacedPayload{
-		From: hello.PreviousSessionID,
-		To:   hello.SessionID,
+		From:   hello.PreviousSessionID,
+		To:     hello.SessionID,
+		Reason: hello.ReplaceReason,
 	})
 	if err != nil {
 		return

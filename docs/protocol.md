@@ -23,8 +23,8 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 
 ## Message Types
 ### Agent -> Server
-- `agent.hello`: `{ serverToken, sessionId, sessionName?, host, cwd, branch?, model?, modelRef?, state, requirePairing, protocolVersion: 1, autoApprove?, extensionVersion?, previousSessionId? }`. `previousSessionId`는 `/new`로 세션이 교체된 직후에만 담으며, 릴레이가 `session.replaced`를 보내는 근거가 됩니다.
-- `session.state`: `{ state, sessionName?, branch?, model?, modelRef?, runningTool?, autoApprove? }`. `modelRef`는 `provider/id` 형식의 현재 모델이며 `commands.snapshot.models` 항목과 정확히 비교할 수 있습니다(`model`은 id만 담습니다). 확장은 `/model`, Ctrl+P, `pi.setModel()`로 모델이 바뀔 때마다 `session.state`를 다시 보냅니다. `autoApprove`는 `sessions.update`의 세션 요약에도 반영됩니다. 필드가 없으면 에이전트 측 자동 승인을 지원하지 않는 확장입니다.
+- `agent.hello`: `{ serverToken, sessionId, sessionName?, host, cwd, branch?, model?, modelRef?, thinkingLevel?, state, requirePairing, protocolVersion: 1, autoApprove?, extensionVersion?, previousSessionId?, replaceReason? }`. `previousSessionId`는 `/new`, `/resume`, `/fork`로 세션이 교체된 직후에만 담으며, 릴레이가 `session.replaced`를 보내는 근거가 됩니다. `replaceReason`(`"new"`|`"resume"`|`"fork"`)은 교체 원인이며 그 외 값은 릴레이가 버립니다.
+- `session.state`: `{ state, sessionName?, branch?, model?, modelRef?, thinkingLevel?, contextUsage?, runningTool?, autoApprove? }`. `modelRef`는 `provider/id` 형식의 현재 모델이며 `commands.snapshot.models` 항목과 정확히 비교할 수 있습니다(`model`은 id만 담습니다). 확장은 `/model`, Ctrl+P, `pi.setModel()`로 모델이 바뀌거나 `/thinking`, Shift+Tab으로 사고 수준(`thinkingLevel`)이 바뀔 때마다 `session.state`를 다시 보냅니다. pi는 모델이 지원하는 수준으로 값을 조정하므로 요청한 수준과 보고된 수준이 다를 수 있습니다. `contextUsage`는 `{ tokens, contextWindow, percent }`이며 컨텍스트 사용량을 알 수 없으면 생략하고, 압축 직후에는 `tokens`와 `percent`가 `null`입니다. 매 턴이 끝날 때(`agent_settled`)와 `/compact` 후에 갱신됩니다. `thinkingLevel`과 `contextUsage`는 `sessions.update`의 세션 요약에도 반영되며, 상태 이벤트에 `contextUsage`가 있으면 릴레이가 통째로 교체합니다. `autoApprove`는 `sessions.update`의 세션 요약에도 반영됩니다. 필드가 없으면 에이전트 측 자동 승인을 지원하지 않는 확장입니다.
 - `history.snapshot`: `{ items: [{ role, text, ts? }], paired? }`. 도구 호출 항목은 `{ role: "tool", text: <toolName>, toolCallId, status: "running"|"done"|"failed"|"interrupted", durationMs?, ts? }`이며 도구 인자와 결과는 담지 않습니다. 메시지는 최근 40개, 도구 호출은 최근 100개까지 보냅니다. 개인 응답에는 최상위 `clientId`가 포함되며, 기존 이벤트의 마지막 위치를 `seq`로 전달합니다.
 - `stream.start`: `{}`
 - `stream.delta`: `{ kind: "text"|"thinking", delta }`. 확장은 약 50ms 동안 받은 조각을 묶어 보내며, 다른 프레임을 보내기 전에는 남은 조각을 먼저 보냅니다.
@@ -43,7 +43,7 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - `pong`
 
 ### Server -> Client
-- `session.replaced`: `{ from, to }`. 새 세션의 `agent.hello`가 `previousSessionId`를 담아 도착하면 릴레이가 연결된 모든 클라이언트에 보냅니다(`sessionId`는 새 세션). 누구도 자동으로 구독시키지 않으며, 이전 세션을 보고 있던 웹이 `to`를 선택해 구독합니다. 확장은 페어링된 브라우저 목록을 새 세션에 넘기므로 다시 페어링하지 않아도 됩니다.
+- `session.replaced`: `{ from, to, reason? }`. `reason`은 `agent.hello.replaceReason`(`new`|`resume`|`fork`)입니다. 새 세션의 `agent.hello`가 `previousSessionId`를 담아 도착하면 릴레이가 연결된 모든 클라이언트에 보냅니다(`sessionId`는 새 세션). 누구도 자동으로 구독시키지 않으며, 이전 세션을 보고 있던 웹이 `to`를 선택해 구독합니다. 확장은 페어링된 브라우저 목록을 새 세션에 넘기므로 다시 페어링하지 않아도 됩니다.
 
 ### Client -> Server -> Agent
 - `client.hello`: `{ serverToken?, clientId }`. 쿠키로 인증하는 웹 클라이언트는 `serverToken`을 생략합니다. 서버는 `client.welcome`으로 응답하며, 쿠키 인증에서는 쿠키와 탭 식별자에 연결된 `clientId`를 반환합니다.

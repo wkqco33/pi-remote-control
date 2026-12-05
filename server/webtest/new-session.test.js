@@ -51,3 +51,11 @@ test("follows a replacement only for the viewed or last selected session", () =>
   assert.equal(newSession.followTarget({ from: "a" }, "a", "a"), "");
   assert.equal(newSession.followTarget(undefined, "a", "a"), "");
 });
+
+test("notice words the replacement by reason and defaults to a new session", () => {
+  assert.equal(newSession.notice("new"), "Started a new session.");
+  assert.equal(newSession.notice("resume"), "Resumed another session.");
+  assert.equal(newSession.notice("fork"), "Forked the session.");
+  assert.equal(newSession.notice(undefined), "Started a new session.");
+  assert.equal(newSession.notice("toString"), "Started a new session.");
+});

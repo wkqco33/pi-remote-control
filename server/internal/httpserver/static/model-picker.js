@@ -18,6 +18,23 @@
     return current && !models.includes(current) ? [current, ...models] : [...models];
   }
 
+  // Provider is the text before the first "/"; refs without one share a group named after the ref.
+  function provider(ref) {
+    const slash = ref.indexOf("/");
+    return slash > 0 ? ref.slice(0, slash) : "";
+  }
+
+  // Groups refs by provider, keeping the order in which each provider first appears.
+  function groups(refs) {
+    const byProvider = new Map();
+    for (const ref of refs) {
+      const name = provider(ref);
+      if (!byProvider.has(name)) byProvider.set(name, []);
+      byProvider.get(name).push(ref);
+    }
+    return Array.from(byProvider, ([name, items]) => ({ provider: name, refs: items }));
+  }
+
   // A pending change ends when the agent reports the new model, or when the
   // command fails (see commandResult).
   function settle(view) {
@@ -40,12 +57,22 @@
     const current = currentRef(view.summary, view.catalog);
     const refs = options(view.catalog, current);
     const shown = view.modelPending || current;
-    select.replaceChildren(...(refs.length ? refs : [view.summary.model || "Model"]).map((ref) => {
-      const option = document.createElement("option");
-      option.value = refs.length ? ref : "";
-      option.textContent = ref;
-      return option;
-    }));
+    const option = (ref, value) => {
+      const element = document.createElement("option");
+      element.value = value;
+      element.textContent = ref;
+      return element;
+    };
+    if (!refs.length) {
+      select.replaceChildren(option(view.summary.model || "Model", ""));
+    } else {
+      select.replaceChildren(...groups(refs).map(({ provider: name, refs: items }) => {
+        const group = document.createElement("optgroup");
+        group.label = name || "other";
+        group.append(...items.map((ref) => option(ref, ref)));
+        return group;
+      }));
+    }
     select.value = shown;
     select.disabled = !enabled || refs.length === 0 || Boolean(view.modelPending);
   }
@@ -57,5 +84,5 @@
     return "/model " + value;
   }
 
-  global.PiModelPicker = { currentRef, options, settle, commandResult, render, choose };
+  global.PiModelPicker = { currentRef, options, provider, groups, settle, commandResult, render, choose };
 })(window);

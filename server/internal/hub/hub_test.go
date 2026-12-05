@@ -275,7 +275,7 @@ func TestSessionReplacedReachesEveryClientWithoutSubscribing(t *testing.T) {
 	h.RegisterClient("a", a.send)
 	h.RegisterClient("b", b.send)
 
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "new", PreviousSessionID: "old"}, noop)
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "new", PreviousSessionID: "old", ReplaceReason: "resume"}, noop)
 
 	for name, peer := range map[string]*fakePeer{"a": a, "b": b} {
 		var got []protocol.Envelope
@@ -288,7 +288,7 @@ func TestSessionReplacedReachesEveryClientWithoutSubscribing(t *testing.T) {
 			t.Fatalf("client %s: expected one session.replaced for new, got %+v", name, got)
 		}
 		payload, err := protocol.DecodePayload[protocol.SessionReplacedPayload](got[0].Payload)
-		if err != nil || payload.From != "old" || payload.To != "new" {
+		if err != nil || payload.From != "old" || payload.To != "new" || payload.Reason != "resume" {
 			t.Fatalf("client %s: unexpected payload %+v err=%v", name, payload, err)
 		}
 	}
@@ -308,5 +308,41 @@ func TestSessionReplacedSkippedWithoutRealPredecessor(t *testing.T) {
 		if env.Type == protocol.TypeSessionReplaced {
 			t.Fatalf("unexpected session.replaced: %+v", env)
 		}
+	}
+}
+
+func TestStateEventUpdatesThinkingLevelAndContextUsage(t *testing.T) {
+	h := New(8)
+	noop := func(protocol.Envelope) bool { return true }
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", ThinkingLevel: "low"}, noop)
+	if got := h.ListSessions()[0]; got.ThinkingLevel != "low" || got.ContextUsage != nil {
+		t.Fatalf("unexpected initial summary: %+v", got)
+	}
+
+	tokens, percent := int64(60000), 30.0
+	send := func(st protocol.SessionStatePayload) {
+		env, err := protocol.NewEnvelope(protocol.TypeSessionState, "s1", st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.HandleAgentEvent("s1", env)
+	}
+	send(protocol.SessionStatePayload{State: "idle", ThinkingLevel: "high",
+		ContextUsage: &protocol.ContextUsage{Tokens: &tokens, ContextWindow: 200000, Percent: &percent}})
+	got := h.ListSessions()[0]
+	if got.ThinkingLevel != "high" || got.ContextUsage == nil || *got.ContextUsage.Tokens != 60000 || got.ContextUsage.ContextWindow != 200000 {
+		t.Fatalf("state not applied: %+v", got)
+	}
+
+	// A state without these fields keeps the last known values; a new usage replaces the old one.
+	send(protocol.SessionStatePayload{State: "busy"})
+	got = h.ListSessions()[0]
+	if got.ThinkingLevel != "high" || got.ContextUsage == nil {
+		t.Fatalf("absent fields must not clear: %+v", got)
+	}
+	send(protocol.SessionStatePayload{State: "idle", ContextUsage: &protocol.ContextUsage{ContextWindow: 100000}})
+	got = h.ListSessions()[0]
+	if got.ContextUsage.Tokens != nil || got.ContextUsage.Percent != nil || got.ContextUsage.ContextWindow != 100000 {
+		t.Fatalf("usage not replaced: %+v", got.ContextUsage)
 	}
 }

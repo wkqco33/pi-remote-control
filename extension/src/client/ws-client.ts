@@ -27,12 +27,15 @@ export interface AgentHelloInfo {
 	readonly cwd: string;
 	readonly branch?: string;
 	readonly model?: string;
+	readonly modelRef?: string;
+	readonly thinkingLevel?: string;
 	readonly state: AgentState;
 	readonly requirePairing: boolean;
 	readonly autoApprove?: boolean;
 	readonly extensionVersion?: string;
-	/** Set after /new so the relay can tell browsers to follow the replacement. */
+	/** Set after /new, /resume or /fork so the relay can tell browsers to follow the replacement. */
 	readonly previousSessionId?: string;
+	readonly replaceReason?: "new" | "resume" | "fork";
 }
 
 export interface WsClientOptions {

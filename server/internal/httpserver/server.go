@@ -197,6 +197,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("agent previousSessionId invalid", "sessionId", hello.SessionID, "remoteAddr", ip)
 		hello.PreviousSessionID = ""
 	}
+	if hello.ReplaceReason != "" && !protocol.ValidReplaceReason(hello.ReplaceReason) {
+		s.logger.Warn("agent replaceReason invalid", "sessionId", hello.SessionID, "remoteAddr", ip)
+		hello.ReplaceReason = ""
+	}
 	if !tokenMatches(s.cfg.ServerToken, hello.ServerToken, s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
 		s.limiter.recordFailure(ip)

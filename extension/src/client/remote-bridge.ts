@@ -15,6 +15,13 @@ import type { BuiltinHost } from "./command-handler.js";
 import type { MaintenanceHost } from "./maintenance.js";
 import { PromptRouter } from "./prompt-router.js";
 
+/** Mirrors pi's ctx.getContextUsage(); tokens and percent are null right after a compaction. */
+export interface ContextUsageInfo {
+	readonly tokens: number | null;
+	readonly contextWindow: number;
+	readonly percent: number | null;
+}
+
 export interface RemoteHost extends BuiltinHost, MaintenanceHost {
 	readonly sessionId: string;
 	readonly sessionName?: string;
@@ -23,6 +30,8 @@ export interface RemoteHost extends BuiltinHost, MaintenanceHost {
 	readonly branch?: string;
 	/** Current model as "provider/id", matching the entries of listModels(). */
 	readonly modelRef?: string;
+	/** Context window usage of the live session; undefined when pi has no estimate yet. */
+	readonly contextUsage?: ContextUsageInfo;
 	listCommands(): CommandInfo[];
 	sendPrompt(
 		text: string,
@@ -258,6 +267,8 @@ export class RemoteBridge {
 				...(this.host.branch ? { branch: this.host.branch } : {}),
 				...(this.host.model ? { model: this.host.model } : {}),
 				...(this.host.modelRef ? { modelRef: this.host.modelRef } : {}),
+				thinkingLevel: this.host.getThinkingLevel(),
+				...(this.host.contextUsage ? { contextUsage: this.host.contextUsage } : {}),
 				...(runningTool ? { runningTool } : {}),
 			},
 		});

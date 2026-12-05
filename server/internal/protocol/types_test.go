@@ -65,3 +65,26 @@ func TestValidSessionID(t *testing.T) {
 		}
 	}
 }
+
+func TestValidReplaceReason(t *testing.T) {
+	for _, ok := range []string{"new", "resume", "fork"} {
+		if !ValidReplaceReason(ok) {
+			t.Fatalf("%q must be valid", ok)
+		}
+	}
+	for _, bad := range []string{"", "quit", "reload", "NEW"} {
+		if ValidReplaceReason(bad) {
+			t.Fatalf("%q must be invalid", bad)
+		}
+	}
+}
+
+func TestContextUsageKeepsNullFields(t *testing.T) {
+	raw, err := json.Marshal(ContextUsage{ContextWindow: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"tokens":null,"contextWindow":1000,"percent":null}` {
+		t.Fatalf("unexpected json %s", raw)
+	}
+}

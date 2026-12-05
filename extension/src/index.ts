@@ -8,7 +8,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RemoteBridge, type RemoteHost } from "./client/remote-bridge.js";
-import { storeHandoff, takeHandoff } from "./client/session-handoff.js";
+import { isReplaceReason, storeHandoff, takeHandoff } from "./client/session-handoff.js";
 import { WsClient } from "./client/ws-client.js";
 import {
 	expandHomePath,
@@ -167,8 +167,8 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 
 	pi.on("session_start", async (event, ctx) => {
 		sessionCtx = ctx;
-		// After /new this is a fresh extension instance, so pairing and the old id arrive via the store.
-		const handoff = event.reason === "new" ? takeHandoff(globalThis, Date.now()) : undefined;
+		// After /new, /resume or /fork this is a fresh extension instance, so pairing and the old id arrive via the store.
+		const handoff = isReplaceReason(event.reason) ? takeHandoff(globalThis, Date.now()) : undefined;
 		const { config, warnings } = await loadExtensionConfig({
 			cwd: ctx.cwd,
 			homeDir: homedir(),
@@ -194,6 +194,9 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 			},
 			get modelRef() {
 				return ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
+			},
+			get contextUsage() {
+				return (sessionCtx ?? ctx).getContextUsage();
 			},
 			listCommands: () => pi.getCommands(),
 			listModels: () => ctx.modelRegistry.getAvailable().map((model) => `${model.provider}/${model.id}`),
@@ -297,11 +300,14 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 				...(host.branch ? { branch: host.branch } : {}),
 				...(host.model ? { model: host.model } : {}),
 				...(host.modelRef ? { modelRef: host.modelRef } : {}),
+				thinkingLevel: host.getThinkingLevel(),
 				state: host.isIdle() ? "idle" : "busy",
 				requirePairing: config.requirePairing,
 				autoApprove: bridge?.autoApprove ?? false,
 				...(EXTENSION_VERSION ? { extensionVersion: EXTENSION_VERSION } : {}),
-				...(handoff && handoff.previousSessionId !== host.sessionId ? { previousSessionId: handoff.previousSessionId } : {}),
+				...(handoff && handoff.previousSessionId !== host.sessionId
+					? { previousSessionId: handoff.previousSessionId, replaceReason: handoff.reason }
+					: {}),
 			}),
 			onMessage: (msg) => {
 				void bridge?.handleServerMessage(msg).catch((error) => {
@@ -332,8 +338,12 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
-		if (event.reason === "new" && bridge) {
-			storeHandoff(globalThis, { previousSessionId: getSessionId(ctx), trustedClients: bridge.trustedClientIds() }, Date.now());
+		if (isReplaceReason(event.reason) && bridge) {
+			storeHandoff(
+				globalThis,
+				{ previousSessionId: getSessionId(ctx), reason: event.reason, trustedClients: bridge.trustedClientIds() },
+				Date.now(),
+			);
 		}
 		bridge?.stop();
 		wsClient?.stop();
@@ -346,6 +356,11 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 
 	// Covers /model, Ctrl+P cycling and pi.setModel(), so the web picker follows local changes.
 	pi.on("model_select", async () => {
+		bridge?.refreshState();
+	});
+
+	// Covers /thinking, Shift+Tab cycling and clamping after a model switch.
+	pi.on("thinking_level_select", async () => {
 		bridge?.refreshState();
 	});
 
