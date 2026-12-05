@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 토큰 교체를 위한 이전 토큰 설정(`PI_REMOTE_PREVIOUS_SERVER_TOKENS`, `--previous-tokens`)을 추가했습니다. 이전 토큰은 에이전트, 클라이언트, `/api/sessions`, 브라우저 로그인에서 계속 허용되고, 이전 토큰으로 서명된 쿠키도 같은 클라이언트 ID로 유지됩니다.
+- 클라이언트가 보낼 수 있는 명령을 허용 목록(`prompt.send`, `turn.abort`, `approval.response`, `approval.mode`, `pair.submit`, `commands.request`, `digest.request`)으로 제한합니다. 그 외 타입은 `unsupported_type` 오류로 거절합니다.
+- 허용된 클라이언트 명령마다 감사 로그(`client command`)를 남깁니다. 프롬프트 본문, 첨부, 페어링 코드는 기록하지 않습니다.
+- Prometheus 형식의 `GET /metrics`를 추가했습니다(Bearer 토큰 필요).
+
 ## 0.7.0 - 2026-12-05
 
 - 신뢰 프록시 설정(`PI_REMOTE_TRUSTED_PROXIES`, `--trusted-proxies`)을 추가했습니다. 프록시 뒤에서도 `X-Forwarded-For`로 실제 클라이언트 IP별 인증 실패 제한을 적용하며, 기본값(비어 있음)에서는 기존처럼 무시합니다.

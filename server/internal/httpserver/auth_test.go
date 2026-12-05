@@ -131,17 +131,17 @@ func TestBrowserAuthCookieVerification(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://relay.example/ws/client", nil)
 	req.Header.Set("Origin", origin)
 	req.AddCookie(&http.Cookie{Name: browserAuthCookie, Value: value})
-	if _, got := verifyBrowserAuth(req, dummyRelayToken, now); !got.Equal(expires) {
+	if _, got, _ := verifyBrowserAuth(req, []string{dummyRelayToken}, now); !got.Equal(expires) {
 		t.Fatalf("cookie expiry = %v, want %v", got, expires)
 	}
-	if _, got := verifyBrowserAuth(req, dummyRelayToken, expires); !got.IsZero() {
+	if _, got, _ := verifyBrowserAuth(req, []string{dummyRelayToken}, expires); !got.IsZero() {
 		t.Fatal("expired cookie was accepted")
 	}
-	if _, got := verifyBrowserAuth(req, "rotated-credential", now); !got.IsZero() {
+	if _, got, _ := verifyBrowserAuth(req, []string{"rotated-credential"}, now); !got.IsZero() {
 		t.Fatal("cookie was accepted after token rotation")
 	}
 	req.Header.Set("Cookie", browserAuthCookie+"=2"+value)
-	if _, got := verifyBrowserAuth(req, dummyRelayToken, now); !got.IsZero() {
+	if _, got, _ := verifyBrowserAuth(req, []string{dummyRelayToken}, now); !got.IsZero() {
 		t.Fatal("tampered cookie was accepted")
 	}
 }

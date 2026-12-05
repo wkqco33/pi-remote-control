@@ -180,3 +180,50 @@ func TestRingBufferBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviousTokens(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+	cfg, err := Load(nil, env(map[string]string{
+		"PI_REMOTE_SERVER_TOKEN":           "new",
+		"PI_REMOTE_PREVIOUS_SERVER_TOKENS": "old1, ,old2",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.PreviousServerTokens, "|"); got != "old1|old2" {
+		t.Fatalf("env previous tokens = %q", got)
+	}
+	if got := strings.Join(cfg.AcceptedTokens(), "|"); got != "new|old1|old2" {
+		t.Fatalf("accepted tokens = %q", got)
+	}
+
+	cfg, err = Load([]string{"--previous-tokens", "flagold"}, env(map[string]string{
+		"PI_REMOTE_SERVER_TOKEN":           "new",
+		"PI_REMOTE_PREVIOUS_SERVER_TOKENS": "envold",
+	}))
+	if err != nil || len(cfg.PreviousServerTokens) != 1 || cfg.PreviousServerTokens[0] != "flagold" {
+		t.Fatalf("flag should override env: %v %v", cfg.PreviousServerTokens, err)
+	}
+
+	cases := []struct {
+		name, token, prev, wantErr string
+	}{
+		{"equals primary", "same", "same", "equals the primary"},
+		{"duplicate", "new", "old,old", "duplicate"},
+		{"no primary", "", "old", "require a primary"},
+	}
+	for _, c := range cases {
+		args := []string{"--previous-tokens", c.prev}
+		if c.token == "" {
+			args = append(args, "--dev-no-auth")
+		}
+		_, err := Load(args, env(map[string]string{"PI_REMOTE_SERVER_TOKEN": c.token}))
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: err = %v, want containing %q", c.name, err, c.wantErr)
+		}
+		if err != nil && c.prev != "" && strings.Contains(err.Error(), c.prev) && c.prev != "old" {
+			t.Errorf("%s: error leaks token value", c.name)
+		}
+	}
+}

@@ -189,9 +189,38 @@ type ApprovalResponsePayload struct {
 	Approved  bool   `json:"approved"`
 }
 
+// ApprovalModePayload toggles agent-side auto-approve.
+type ApprovalModePayload struct {
+	SessionID   string `json:"sessionId,omitempty"`
+	AutoApprove bool   `json:"autoApprove"`
+}
+
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// ClientCommandTypes lists the message types a client may relay to an agent.
+// New web commands must be added here or the relay rejects them.
+var ClientCommandTypes = []string{
+	TypeApprovalMode,
+	TypeApprovalResponse,
+	TypeCommandsRequest,
+	TypeDigestRequest,
+	TypePairSubmit,
+	TypePromptSend,
+	TypeTurnAbort,
+}
+
+// IsClientCommand reports whether msgType is an allowed client command.
+// history.request is server-generated and intentionally absent.
+func IsClientCommand(msgType string) bool {
+	for _, t := range ClientCommandTypes {
+		if t == msgType {
+			return true
+		}
+	}
+	return false
 }
 
 // NewEnvelope encodes a typed payload into a wire Envelope.

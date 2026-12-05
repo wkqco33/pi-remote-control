@@ -88,3 +88,30 @@ func TestContextUsageKeepsNullFields(t *testing.T) {
 		t.Fatalf("unexpected json %s", raw)
 	}
 }
+
+func TestIsClientCommand(t *testing.T) {
+	tests := []struct {
+		msgType string
+		want    bool
+	}{
+		{TypePromptSend, true},
+		{TypeTurnAbort, true},
+		{TypeApprovalResponse, true},
+		{TypeApprovalMode, true},
+		{TypePairSubmit, true},
+		{TypeCommandsRequest, true},
+		{TypeDigestRequest, true},
+		{TypeHistoryRequest, false},
+		{TypeAgentHello, false},
+		{TypeClientHello, false},
+		{TypeStreamDelta, false},
+		{TypePing, false},
+		{"", false},
+		{"unknown.type", false},
+	}
+	for _, tt := range tests {
+		if got := IsClientCommand(tt.msgType); got != tt.want {
+			t.Errorf("IsClientCommand(%q) = %v, want %v", tt.msgType, got, tt.want)
+		}
+	}
+}

@@ -33,6 +33,15 @@ go run ./cmd/pi-remote-server
 | `PI_REMOTE_TRUSTED_PROXIES` | `--trusted-proxies` | 없음 | 신뢰할 리버스 프록시 CIDR/IP(쉼표 구분). 프록시에서 온 요청에 한해 `X-Forwarded-For`로 실제 클라이언트 IP를 구해 인증 실패 제한에 사용합니다. 비어 있으면 `X-Forwarded-For`를 무시합니다. 프록시 뒤에서 설정하지 않으면 모든 접속이 프록시 IP 하나로 묶여, 인증 실패 제한과 IP당 인증 대기 연결 상한(8개)을 함께 씁니다. |
 | `PI_REMOTE_RING_BUFFER_SIZE` | `--ring-buffer-size` | `512` | 세션당 이벤트 링 버퍼 개수 |
 | `PI_REMOTE_RING_BUFFER_BYTES` | `--ring-buffer-bytes` | `16777216` | 세션당 링 버퍼 바이트 예산(1024 이상). 초과하면 오래된 이벤트부터 버립니다. |
+| `PI_REMOTE_PREVIOUS_SERVER_TOKENS` | `--previous-tokens` | 없음 | 토큰 교체 중 계속 허용할 이전 토큰(쉼표 구분). 주 토큰이 있어야 하며 주 토큰과 같거나 중복되면 시작하지 않습니다. 쿠키는 로그인에 쓴 토큰으로 서명하므로, 이전 토큰을 제거하면 그 토큰으로 받은 쿠키도 함께 무효가 됩니다. |
+
+`GET /metrics`는 Prometheus 텍스트 형식(0.0.4)으로 세션/클라이언트 수, 인증 실패, 속도 제한, 드롭 프레임, 거절된 연결, 에이전트 교체, 명령 종류별 수를 제공합니다. `/api/sessions`와 같은 Bearer 토큰이 필요하며 같은 인증 실패 제한을 받습니다.
+
+#### 토큰 교체 절차
+
+1. 새 토큰을 만들고 서버에 `PI_REMOTE_SERVER_TOKEN=<새 토큰>`, `PI_REMOTE_PREVIOUS_SERVER_TOKENS=<기존 토큰>`으로 재시작합니다. 기존 확장과 브라우저 쿠키는 그대로 동작합니다.
+2. 확장(에이전트)에 새 토큰을 배포하고 각 `pi` 세션을 다시 연결합니다. 웹은 새 토큰으로 다시 로그인하면 새 토큰으로 서명된 쿠키를 받습니다(그 전까지는 기존 쿠키와 클라이언트 ID가 유지됩니다). 이전 토큰으로 로그인한 브라우저는 3단계 이후 다시 로그인해야 합니다.
+3. 모든 에이전트가 옮겨 갔으면 `PI_REMOTE_PREVIOUS_SERVER_TOKENS`를 제거하고 다시 시작해 이전 토큰을 폐기합니다.
 
 #### Docker Compose로 실행
 

@@ -20,14 +20,44 @@ const (
 	browserAuthTTL    = 30 * 24 * time.Hour
 )
 
-func tokenMatches(expected string, provided string, devNoAuth bool) bool {
-	if devNoAuth && expected == "" {
-		return true
+// tokenMatchesAny reports whether provided equals any non-empty token. tokens[0]
+// is the primary token. Every candidate is compared so timing does not reveal
+// which one matched.
+func tokenMatchesAny(tokens []string, provided string, devNoAuth bool) bool {
+	if len(tokens) == 0 || (devNoAuth && tokens[0] == "") {
+		return devNoAuth
 	}
-	if expected == "" || provided == "" {
+	if provided == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) == 1
+	match := 0
+	for _, t := range tokens {
+		if t == "" {
+			continue
+		}
+		match |= subtle.ConstantTimeCompare([]byte(t), []byte(provided))
+	}
+	return match == 1
+}
+
+// matchedToken returns the token that equals provided, or "" when none does.
+// Every candidate is compared so timing does not reveal which one matched.
+func matchedToken(tokens []string, provided string) string {
+	if provided == "" {
+		return ""
+	}
+	idx := -1
+	for i, t := range tokens {
+		if t == "" {
+			continue
+		}
+		eq := subtle.ConstantTimeCompare([]byte(t), []byte(provided))
+		idx = subtle.ConstantTimeSelect(eq, i, idx)
+	}
+	if idx < 0 {
+		return ""
+	}
+	return tokens[idx]
 }
 
 func extractBearerToken(r *http.Request) string {
@@ -73,34 +103,40 @@ func newBrowserAuthValue(serverToken, origin string, expires time.Time) string {
 	return claims + "." + signature
 }
 
-// verifyBrowserAuth returns the authenticated cookie value and expiration.
-func verifyBrowserAuth(r *http.Request, serverToken string, now time.Time) (string, time.Time) {
+// verifyBrowserAuth returns the authenticated cookie value, its expiration and
+// the token that signed it. The primary token is tried first, then each previous one.
+func verifyBrowserAuth(r *http.Request, tokens []string, now time.Time) (string, time.Time, string) {
 	origin := browserOrigin(r)
-	if origin == "" || serverToken == "" {
-		return "", time.Time{}
+	if origin == "" {
+		return "", time.Time{}, ""
 	}
 	cookie, err := r.Cookie(browserAuthCookie)
 	if err != nil {
-		return "", time.Time{}
+		return "", time.Time{}, ""
 	}
 	end := strings.LastIndexByte(cookie.Value, '.')
 	if end < 0 {
-		return "", time.Time{}
+		return "", time.Time{}, ""
 	}
 	claims, signature := cookie.Value[:end], cookie.Value[end+1:]
 	expiresAt, _, ok := strings.Cut(claims, ".")
 	if !ok {
-		return "", time.Time{}
+		return "", time.Time{}, ""
 	}
 	unix, err := strconv.ParseInt(expiresAt, 10, 64)
 	if err != nil || unix <= now.Unix() {
-		return "", time.Time{}
+		return "", time.Time{}, ""
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(signature)
-	if err != nil || !hmac.Equal(decoded, browserAuthMAC(serverToken, origin, claims)) {
-		return "", time.Time{}
+	if err != nil {
+		return "", time.Time{}, ""
 	}
-	return cookie.Value, time.Unix(unix, 0)
+	for _, token := range tokens {
+		if token != "" && hmac.Equal(decoded, browserAuthMAC(token, origin, claims)) {
+			return cookie.Value, time.Unix(unix, 0), token
+		}
+	}
+	return "", time.Time{}, ""
 }
 
 func browserClientID(serverToken, cookie, tabID string) string {
@@ -143,7 +179,7 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
 			return
 		}
-		if !tokenMatches(s.cfg.ServerToken, extractBearerToken(r), s.cfg.DevNoAuth) {
+		if !tokenMatchesAny(s.tokens(), extractBearerToken(r), s.cfg.DevNoAuth) {
 			s.authFailures.Add(1)
 			s.limiter.recordFailure(ip)
 			s.logger.Warn("browser auth failed", "remoteAddr", ip, "origin", origin)
@@ -151,10 +187,12 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.limiter.reset(ip)
-		if s.cfg.ServerToken != "" {
+		// Sign with the token the browser presented, so dropping a previous token
+		// also invalidates the cookies it issued.
+		if signer := matchedToken(s.tokens(), extractBearerToken(r)); signer != "" {
 			cookie.MaxAge = int(browserAuthTTL / time.Second)
 			cookie.Expires = time.Now().Add(browserAuthTTL)
-			cookie.Value = newBrowserAuthValue(s.cfg.ServerToken, origin, cookie.Expires)
+			cookie.Value = newBrowserAuthValue(signer, origin, cookie.Expires)
 			http.SetCookie(w, &cookie)
 		}
 		s.logger.Info("browser signed in", "remoteAddr", ip, "origin", origin)

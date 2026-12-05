@@ -25,17 +25,19 @@ const (
 
 // Config holds immutable server runtime settings.
 type Config struct {
-	Addr            string
-	ServerToken     string
-	DevNoAuth       bool
-	AllowedOrigins  []string
-	RingBufferSize  int
-	RingBufferBytes int64
-	TrustedProxies  []netip.Prefix
-	MaxMessageBytes int64
-	AuthTimeout     time.Duration
-	PingInterval    time.Duration
-	LogLevel        string
+	Addr        string
+	ServerToken string
+	// PreviousServerTokens are still accepted during token rotation.
+	PreviousServerTokens []string
+	DevNoAuth            bool
+	AllowedOrigins       []string
+	RingBufferSize       int
+	RingBufferBytes      int64
+	TrustedProxies       []netip.Prefix
+	MaxMessageBytes      int64
+	AuthTimeout          time.Duration
+	PingInterval         time.Duration
+	LogLevel             string
 }
 
 // Load parses environment variables and CLI flags into a validated Config.
@@ -55,6 +57,9 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	}
 	if v := getenv("PI_REMOTE_SERVER_TOKEN"); v != "" {
 		cfg.ServerToken = strings.TrimSpace(v)
+	}
+	if v := strings.TrimSpace(getenv("PI_REMOTE_PREVIOUS_SERVER_TOKENS")); v != "" {
+		cfg.PreviousServerTokens = splitCSV(v)
 	}
 	if v := strings.TrimSpace(getenv("PI_REMOTE_DEV_NO_AUTH")); v == "1" || strings.EqualFold(v, "true") {
 		cfg.DevNoAuth = true
@@ -102,12 +107,13 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		cfg.LogLevel = strings.ToLower(v)
 	}
 
-	var originsFlag, trustedFlag string
+	var originsFlag, trustedFlag, previousFlag string
 	fs := flag.NewFlagSet("pi-remote-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "HTTP/WebSocket listen address")
 	fs.StringVar(&cfg.ServerToken, "token", cfg.ServerToken, "Shared server authentication token")
 	fs.BoolVar(&cfg.DevNoAuth, "dev-no-auth", cfg.DevNoAuth, "Allow unauthenticated connections on a loopback IP (development only)")
+	fs.StringVar(&previousFlag, "previous-tokens", "", "Comma-separated previous server tokens still accepted during rotation")
 	fs.StringVar(&originsFlag, "allowed-origins", "", "Comma-separated allowed WebSocket origins")
 	fs.IntVar(&cfg.RingBufferSize, "ring-buffer-size", cfg.RingBufferSize, "Per-session event ring buffer capacity")
 	fs.Int64Var(&cfg.RingBufferBytes, "ring-buffer-bytes", cfg.RingBufferBytes, "Per-session event ring buffer byte budget")
@@ -122,6 +128,9 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	}
 	if strings.TrimSpace(originsFlag) != "" {
 		cfg.AllowedOrigins = splitCSV(originsFlag)
+	}
+	if strings.TrimSpace(previousFlag) != "" {
+		cfg.PreviousServerTokens = splitCSV(previousFlag)
 	}
 	if strings.TrimSpace(trustedFlag) != "" {
 		trustedRaw = trustedFlag
@@ -147,6 +156,9 @@ func (c Config) Validate() error {
 	}
 	if !c.DevNoAuth && strings.TrimSpace(c.ServerToken) == "" {
 		return errors.New("server token is required unless --dev-no-auth / PI_REMOTE_DEV_NO_AUTH=1 is set")
+	}
+	if err := c.validatePreviousTokens(); err != nil {
+		return err
 	}
 	if c.DevNoAuth {
 		host, _, err := net.SplitHostPort(c.Addr)
@@ -179,6 +191,33 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid log-level %q (must be debug, info, warn, or error)", c.LogLevel)
 	}
 	return nil
+}
+
+func (c Config) validatePreviousTokens() error {
+	if len(c.PreviousServerTokens) == 0 {
+		return nil
+	}
+	if strings.TrimSpace(c.ServerToken) == "" {
+		return errors.New("previous server tokens require a primary server token")
+	}
+	seen := map[string]struct{}{c.ServerToken: {}}
+	for i, t := range c.PreviousServerTokens {
+		if t == c.ServerToken {
+			return fmt.Errorf("previous server token #%d equals the primary server token", i+1)
+		}
+		if _, dup := seen[t]; dup {
+			return fmt.Errorf("previous server token #%d is a duplicate", i+1)
+		}
+		seen[t] = struct{}{}
+	}
+	return nil
+}
+
+// AcceptedTokens returns the primary token followed by the previous tokens.
+func (c Config) AcceptedTokens() []string {
+	out := make([]string, 0, 1+len(c.PreviousServerTokens))
+	out = append(out, c.ServerToken)
+	return append(out, c.PreviousServerTokens...)
 }
 
 // ParseLogLevel converts Config.LogLevel into slog.Level.

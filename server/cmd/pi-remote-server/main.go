@@ -37,6 +37,7 @@ func newRootCommand() *wcli.Command {
 		token           string
 		devNoAuth       bool
 		origins         string
+		previousTokens  string
 		ringBufferSize  int
 		ringBufferBytes int
 		trustedProxies  string
@@ -63,6 +64,9 @@ func newRootCommand() *wcli.Command {
 			}
 			if rootCmd.FlagsChanged("dev-no-auth") {
 				args = append(args, "--dev-no-auth="+strconv.FormatBool(devNoAuth))
+			}
+			if rootCmd.FlagsChanged("previous-tokens") {
+				args = append(args, "--previous-tokens", previousTokens)
 			}
 			if rootCmd.FlagsChanged("allowed-origins") {
 				args = append(args, "--allowed-origins", origins)
@@ -101,6 +105,7 @@ func newRootCommand() *wcli.Command {
 	flags.StringVar(&addr, "addr", "a", config.DefaultAddr, "HTTP/WebSocket listen address")
 	flags.StringVar(&token, "token", "t", "", "Shared server authentication token")
 	flags.BoolVar(&devNoAuth, "dev-no-auth", "", false, "Allow unauthenticated connections on a loopback IP (development only)")
+	flags.StringVar(&previousTokens, "previous-tokens", "", "", "Comma-separated previous server tokens still accepted during rotation")
 	flags.StringVar(&origins, "allowed-origins", "", "", "Comma-separated allowed WebSocket origins")
 	flags.IntVar(&ringBufferSize, "ring-buffer-size", "", config.DefaultRingBufferSize, "Per-session event ring buffer capacity")
 	flags.IntVar(&ringBufferBytes, "ring-buffer-bytes", "", int(config.DefaultRingBufferBytes), "Per-session event ring buffer byte budget")
@@ -140,7 +145,7 @@ func runServer(cfg config.Config) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("pi-remote-server listening", "addr", cfg.Addr, "devNoAuth", cfg.DevNoAuth, "logLevel", cfg.LogLevel)
+		logger.Info("pi-remote-server listening", "addr", cfg.Addr, "devNoAuth", cfg.DevNoAuth, "logLevel", cfg.LogLevel, "previousTokens", len(cfg.PreviousServerTokens))
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

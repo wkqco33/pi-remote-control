@@ -36,6 +36,10 @@ type Server struct {
 	rateLimited   atomic.Uint64
 	droppedFrames atomic.Uint64
 
+	agentReplacements atomic.Uint64
+	// commandCounts has one entry per allowed client command and is read-only after New.
+	commandCounts map[string]*atomic.Uint64
+
 	rejectedConnections atomic.Uint64
 	pending             *pendingConns
 	draining            atomic.Bool
@@ -56,8 +60,11 @@ func New(cfg config.Config, h *hub.Hub, logger *slog.Logger) *Server {
 		startedAt: time.Now(),
 		pending:   newPendingConns(maxPendingConns, maxPendingConnsPerIP),
 		peers:     make(map[*wsPeer]struct{}),
+
+		commandCounts: newCommandCounts(),
 	}
 	h.SetOnAgentReplace(func(sessionID string) {
+		s.agentReplacements.Add(1)
 		s.logger.Warn("agent connection replaced", "sessionId", sessionID)
 	})
 	s.routes()
@@ -71,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("/healthz", s.handleHealth)
 	s.mux.HandleFunc("/readyz", s.handleReady)
+	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	s.mux.HandleFunc("/api/browser-auth", s.handleBrowserAuth)
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
@@ -133,7 +141,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limited"})
 		return
 	}
-	if !tokenMatches(s.cfg.ServerToken, extractBearerToken(r), s.cfg.DevNoAuth) {
+	if !tokenMatchesAny(s.tokens(), extractBearerToken(r), s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
 		s.limiter.recordFailure(ip)
 		s.logger.Warn("sessions api unauthorized", "remoteAddr", ip)
@@ -298,7 +306,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("agent replaceReason invalid", "sessionId", hello.SessionID, "remoteAddr", ip)
 		hello.ReplaceReason = ""
 	}
-	if !tokenMatches(s.cfg.ServerToken, hello.ServerToken, s.cfg.DevNoAuth) {
+	if !tokenMatchesAny(s.tokens(), hello.ServerToken, s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
 		s.limiter.recordFailure(ip)
 		s.logger.Warn("agent auth failed", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
@@ -383,11 +391,11 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 		s.sendWSError(conn, "", "invalid_hello", "invalid client.hello payload")
 		return
 	}
-	if !tokenMatches(s.cfg.ServerToken, hello.ServerToken, s.cfg.DevNoAuth) {
-		var cookie string
+	if !tokenMatchesAny(s.tokens(), hello.ServerToken, s.cfg.DevNoAuth) {
+		var cookie, cookieToken string
 		var expires time.Time
 		if hello.ServerToken == "" {
-			cookie, expires = verifyBrowserAuth(r, s.cfg.ServerToken, time.Now())
+			cookie, expires, cookieToken = verifyBrowserAuth(r, s.tokens(), time.Now())
 		}
 		if expires.IsZero() {
 			s.authFailures.Add(1)
@@ -396,7 +404,7 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			s.sendWSError(conn, "", "unauthorized", "invalid server token")
 			return
 		}
-		hello.ClientID = browserClientID(s.cfg.ServerToken, cookie, hello.ClientID)
+		hello.ClientID = browserClientID(cookieToken, cookie, hello.ClientID)
 		timer := time.AfterFunc(time.Until(expires), func() { _ = conn.Close() })
 		defer timer.Stop()
 	}
@@ -465,6 +473,17 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			}
 			s.hub.Unsubscribe(hello.ClientID, sub.SessionID)
 		default:
+			if !protocol.IsClientCommand(env.Type) {
+				s.logger.Warn("client message type rejected", "clientId", hello.ClientID, "type", clipLog(env.Type, maxLoggedType), "remoteAddr", ip)
+				if errEnv, err := protocol.NewEnvelope(protocol.TypeError, env.SessionID, protocol.ErrorPayload{
+					Code:    "unsupported_type",
+					Message: "unsupported message type",
+				}); err == nil {
+					peer.enqueue(errEnv)
+				}
+				continue
+			}
+			s.auditClientCommand(hello.ClientID, ip, env)
 			s.hub.HandleClientCommand(hello.ClientID, env)
 		}
 	}
