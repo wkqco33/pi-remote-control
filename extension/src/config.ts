@@ -99,6 +99,8 @@ export function resolveRemoteConfig(
 		...overrides,
 		...(envUrl ? { serverUrl: envUrl } : {}),
 		...(envTokenFile ? { tokenFile: envTokenFile } : {}),
+		// Sessions started by pi-remote-launcher were already authorized by whoever configured it.
+		...(env.PI_REMOTE_LAUNCHED === "1" ? { requirePairing: false } : {}),
 	};
 }
 

@@ -41,6 +41,10 @@ const (
 	TypePairResult       = "pair.result"
 	TypePromptSend       = "prompt.send"
 	TypeTurnAbort        = "turn.abort"
+	TypeLauncherHello    = "launcher.hello"
+	TypeLaunchersUpdate  = "launchers.update"
+	TypeSessionSpawn     = "session.spawn"
+	TypeSpawnResult      = "spawn.result"
 	TypeError            = "error"
 	TypePing             = "ping"
 	TypePong             = "pong"
@@ -133,6 +137,8 @@ type SessionSummary struct {
 type ClientWelcomePayload struct {
 	ClientID string           `json:"clientId"`
 	Sessions []SessionSummary `json:"sessions"`
+	// Launchers is always present, empty when no launcher is connected.
+	Launchers []LauncherSummary `json:"launchers"`
 }
 
 type SessionsUpdatePayload struct {
@@ -210,6 +216,7 @@ var ClientCommandTypes = []string{
 	TypePairSubmit,
 	TypePromptSend,
 	TypeTurnAbort,
+	TypeSessionSpawn,
 }
 
 // IsClientCommand reports whether msgType is an allowed client command.
@@ -259,7 +266,11 @@ const MaxSessionIDLen = 128
 // ValidSessionID reports whether id is a non-empty session id of at most
 // MaxSessionIDLen ASCII letters, digits, '.', '_', ':' or '-'. pi uses UUIDs.
 func ValidSessionID(id string) bool {
-	if id == "" || len(id) > MaxSessionIDLen {
+	return validID(id, MaxSessionIDLen)
+}
+
+func validID(id string, maxLen int) bool {
+	if id == "" || len(id) > maxLen {
 		return false
 	}
 	for i := 0; i < len(id); i++ {

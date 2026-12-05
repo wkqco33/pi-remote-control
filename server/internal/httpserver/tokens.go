@@ -48,6 +48,13 @@ func (s *Server) auditClientCommand(clientID, remoteAddr string, env protocol.En
 		if p, err := protocol.DecodePayload[protocol.ApprovalModePayload](env.Payload); err == nil {
 			attrs = append(attrs, slog.Bool("autoApprove", p.AutoApprove))
 		}
+	case protocol.TypeSessionSpawn:
+		if p, err := protocol.DecodePayload[protocol.SessionSpawnPayload](env.Payload); err == nil {
+			attrs = append(attrs,
+				slog.String("launcherId", clipLog(p.LauncherID, maxLoggedID)),
+				slog.String("cwd", clipLog(p.Cwd, maxLoggedCwd)),
+				slog.String("requestId", clipLog(p.RequestID, maxLoggedID)))
+		}
 	}
 	s.logger.Info("client command", attrs...)
 }
@@ -55,6 +62,7 @@ func (s *Server) auditClientCommand(clientID, remoteAddr string, env protocol.En
 const (
 	maxLoggedID   = 128
 	maxLoggedType = 64
+	maxLoggedCwd  = 256
 )
 
 // clipLog truncates a client-controlled string before it is logged.

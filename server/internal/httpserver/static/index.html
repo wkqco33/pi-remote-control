@@ -24,6 +24,9 @@
         <label for="session-filter" class="visually-hidden">Find a session</label>
         <input id="session-filter" class="session-filter" type="search" placeholder="Find a session" autocomplete="off" />
       </div>
+      <div class="launch-row">
+        <button id="btn-launch" class="btn btn-ghost btn-sm launch-btn hidden" type="button" aria-haspopup="dialog">New pi session</button>
+      </div>
       <nav class="session-list" id="session-list" aria-labelledby="sessions-heading"></nav>
       <div class="sidebar-theme d-flex align-items-center justify-content-between">
         <label for="theme-select">Theme</label>
@@ -146,6 +149,29 @@
     </form>
   </dialog>
 
+  <dialog id="launch-dialog" class="dialog" aria-labelledby="launch-title">
+    <form id="launch-form" method="dialog" class="dialog-body d-flex flex-column">
+      <div>
+        <h2 id="launch-title">New pi session</h2>
+        <p class="muted">Start pi in a folder on a connected machine.</p>
+      </div>
+      <label class="field d-flex flex-column" for="launch-launcher">
+        <span>Machine</span>
+        <select id="launch-launcher" class="select-sm"></select>
+      </label>
+      <label class="field d-flex flex-column" for="launch-cwd">
+        <span>Folder</span>
+        <input id="launch-cwd" type="text" list="launch-roots" autocomplete="off" spellcheck="false" maxlength="1024" aria-describedby="launch-message" />
+        <datalist id="launch-roots"></datalist>
+      </label>
+      <p id="launch-message" class="muted" role="status" aria-live="polite"></p>
+      <div class="dialog-actions d-flex align-items-center">
+        <button id="btn-launch-cancel" class="btn btn-ghost" type="button">Close</button>
+        <button id="btn-launch-start" class="btn btn-primary" type="submit">Start</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="/dom.js"></script>
   <script src="/html.js"></script>
   <script src="/highlight.js"></script>
@@ -164,6 +190,7 @@
   <script src="/session-view.js"></script>
   <script src="/pairing-panel.js"></script>
   <script src="/attachments.js"></script>
+  <script src="/launcher-panel.js"></script>
   <script src="/sidebar.js"></script>
   <script src="/app.js"></script>
 </body>

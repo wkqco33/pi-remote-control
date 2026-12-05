@@ -157,3 +157,87 @@ function parseImages(raw: unknown): PromptImage[] | undefined {
 	}
 	return out.length > 0 ? out : undefined;
 }
+
+// --- Launcher protocol (`/ws/launcher`) ---
+
+export const LAUNCHER_HELLO = "launcher.hello";
+export const SESSION_SPAWN = "session.spawn";
+export const SPAWN_RESULT = "spawn.result";
+
+export type SpawnErrorCode = "invalid_request" | "invalid_cwd" | "outside_roots" | "limit_reached" | "spawn_failed" | "exited_early";
+
+export interface LauncherHelloPayload {
+	readonly launcherId: string;
+	readonly host: string;
+	readonly roots: readonly string[];
+	readonly version: string;
+	readonly protocolVersion: number;
+	readonly serverToken: string;
+}
+
+export interface SpawnResultPayload {
+	readonly requestId: string;
+	readonly launcherId: string;
+	readonly ok: boolean;
+	readonly code?: SpawnErrorCode;
+	readonly message?: string;
+	readonly pid?: number;
+}
+
+export type LauncherInboundMessage =
+	| { readonly type: "ping" }
+	| { readonly type: "error"; readonly code: string; readonly message: string }
+	| {
+			readonly type: "session.spawn";
+			readonly clientId: string;
+			readonly requestId: string;
+			readonly launcherId: string;
+			readonly cwd: string;
+	  }
+	/** A spawn request that is malformed but can still be answered. */
+	| { readonly type: "spawn.invalid"; readonly clientId: string; readonly requestId: string };
+
+const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+export const MAX_CWD_CHARS = 1024;
+
+export function parseLauncherEnvelope(raw: string): LauncherInboundMessage | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (!isRecord(parsed) || typeof parsed.type !== "string") return null;
+	const payload = isRecord(parsed.payload) ? parsed.payload : {};
+
+	switch (parsed.type) {
+		case "ping":
+			return { type: "ping" };
+		case "error":
+			return {
+				type: "error",
+				code: typeof payload.code === "string" ? payload.code : "unknown",
+				message: typeof payload.message === "string" ? payload.message : "unknown error",
+			};
+		case SESSION_SPAWN: {
+			const clientId = typeof parsed.clientId === "string" ? parsed.clientId : "";
+			const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
+			// Without a client and a usable request id there is nobody to answer.
+			if (!clientId || !REQUEST_ID_RE.test(requestId)) return null;
+			const { launcherId, cwd } = payload;
+			if (
+				typeof launcherId !== "string" ||
+				!launcherId ||
+				typeof cwd !== "string" ||
+				cwd.length === 0 ||
+				cwd.length > MAX_CWD_CHARS ||
+				cwd.includes("\0")
+			) {
+				return { type: "spawn.invalid", clientId, requestId };
+			}
+			return { type: "session.spawn", clientId, requestId, launcherId, cwd };
+		}
+		default:
+			return null;
+	}
+}

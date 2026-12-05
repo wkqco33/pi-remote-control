@@ -31,6 +31,9 @@
   },
   "files": [
     "src",
+    "!src/**/*.test.ts",
+    "bin",
+    "dist",
     "README.md",
     "LICENSE"
   ],
@@ -38,8 +41,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "check": "npm run typecheck && npm run test",
     "pack:check": "npm pack --dry-run",
+    "prepack": "npm run build",
     "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
@@ -53,5 +58,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "bin": {
+    "pi-remote-launcher": "./bin/pi-remote-launcher.mjs"
   }
 }

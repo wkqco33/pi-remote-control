@@ -26,6 +26,11 @@ describe("loadExtensionConfig", () => {
 		expect(warnings.join()).toContain("not trusted");
 	});
 
+	it("keeps pairing off for a launcher-started session even when a trusted project asks for it", async () => {
+		expect((await load(true)).config.requirePairing).toBe(true);
+		expect((await load(true, { PI_REMOTE_LAUNCHED: "1" })).config.requirePairing).toBe(false);
+	});
+
 	it("applies only the tightening values of a trusted project", async () => {
 		const { config, warnings } = await load(true);
 		expect(config).toMatchObject({ serverUrl: "wss://mine/ws/agent", requirePairing: true });

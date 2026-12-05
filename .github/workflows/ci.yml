@@ -63,6 +63,10 @@ jobs:
           mkdir -p bin
           (cd server && go build -o ../bin/pi-remote-server ./cmd/pi-remote-server)
           ./extension/node_modules/.bin/jiti scripts/e2e.mjs
+      - name: Launcher E2E (relay + built launcher + fake pi)
+        run: |
+          npm --prefix extension run build
+          node scripts/launcher-e2e.mjs
       - name: Browser smoke test (Chrome over CDP)
         env:
           SMOKE_REQUIRE_BROWSER: "1"

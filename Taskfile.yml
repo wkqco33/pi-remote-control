@@ -26,6 +26,12 @@ tasks:
     cmds:
       - ./extension/node_modules/.bin/jiti scripts/e2e.mjs
 
+  launcher:e2e:
+    deps: [server:build]
+    cmds:
+      - npm --prefix extension run build
+      - node scripts/launcher-e2e.mjs
+
   smoke:
     deps: [server:build]
     cmds:
@@ -38,4 +44,5 @@ tasks:
       - task: web:test
       - task: ext:check
       - task: e2e
+      - task: launcher:e2e
       - task: smoke

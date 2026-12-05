@@ -45,6 +45,7 @@ func (s *Server) writeMetrics(w io.Writer) {
 	samples := []metricSample{
 		{"pi_remote_sessions", "Connected agent sessions.", "gauge", float64(len(s.hub.ListSessions()))},
 		{"pi_remote_clients", "Connected clients.", "gauge", float64(s.hub.ClientCount())},
+		{"pi_remote_launchers", "Connected launchers.", "gauge", float64(s.hub.LauncherCount())},
 		{"pi_remote_uptime_seconds", "Seconds since the server started.", "gauge", time.Since(s.startedAt).Seconds()},
 		{"pi_remote_auth_failures_total", "Failed authentication attempts.", "counter", float64(s.authFailures.Load())},
 		{"pi_remote_rate_limited_total", "Requests rejected by the rate limiter.", "counter", float64(s.rateLimited.Load())},

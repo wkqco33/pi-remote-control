@@ -630,6 +630,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .dialog-body { gap: var(--s4); }
 .field { gap: var(--s1); min-width: 0; font-size: 0.875rem; font-weight: 650; }
 .field input { width: 100%; }
+.field select { width: 100%; }
+.launch-row { padding: 0 var(--s4) var(--s2); }
+.launch-btn { width: 100%; min-height: 2.75rem; }
 .dialog-actions { justify-content: flex-end; flex-wrap: wrap; gap: var(--s2); }
 #btn-sign-out { margin-inline-end: auto; }
 

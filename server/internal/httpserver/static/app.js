@@ -55,6 +55,7 @@
     onOpen: (view) => { if (view.summary) selectSession(view.summary); },
   });
   const follower = conversation.createFollower(timeline, byId("btn-jump-latest"));
+  const launcher = window.PiLauncherPanel.create({ send: (env) => client.send(env) });
   const sidebar = window.PiSidebar.create({ blocked: () => authDialog.open });
   const attachments = window.PiAttachments.create({ input: fileInput, current: () => active, canAttach: controllable });
   const pairing = window.PiPairingPanel.create({ client, current: () => active, send: sendTo, onChange: renderBanners });
@@ -237,7 +238,17 @@
   function handleEnvelope(env) {
     const payload = env.payload || {};
     if (env.type === "client.welcome" || env.type === "sessions.update") {
+      launcher.setLaunchers(payload.launchers);
       updateSessions(payload.sessions || []);
+      launcher.onSessions(sessions.length);
+      return;
+    }
+    if (env.type === "launchers.update") {
+      launcher.setLaunchers(payload.launchers);
+      return;
+    }
+    if (env.type === "spawn.result") {
+      launcher.onResult(payload, sessions.length);
       return;
     }
     if (env.type === "session.replaced") {

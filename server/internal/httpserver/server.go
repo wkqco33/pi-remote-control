@@ -20,6 +20,8 @@ import (
 
 const (
 	agentQueueSize = 128
+	// Launchers only receive session.spawn requests.
+	launcherQueueSize = 64
 	// Clients receive replay bursts of up to one ring buffer per subscribed session.
 	clientQueueSize = 4096
 )
@@ -83,6 +85,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/browser-auth", s.handleBrowserAuth)
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
 	s.mux.HandleFunc("/ws/client", s.handleClientWS)
+	s.mux.HandleFunc("/ws/launcher", s.handleLauncherWS)
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -117,6 +120,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":    "ok",
 		"sessions":  len(s.hub.ListSessions()),
 		"clients":   s.hub.ClientCount(),
+		"launchers": s.hub.LauncherCount(),
 		"uptimeSec": int64(time.Since(s.startedAt).Seconds()),
 		"metrics": map[string]uint64{
 			"authFailures":        s.authFailures.Load(),
@@ -472,6 +476,9 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			s.hub.Unsubscribe(hello.ClientID, sub.SessionID)
+		case protocol.TypeSessionSpawn:
+			s.auditClientCommand(hello.ClientID, ip, env)
+			s.hub.HandleSpawn(hello.ClientID, env)
 		default:
 			if !protocol.IsClientCommand(env.Type) {
 				s.logger.Warn("client message type rejected", "clientId", hello.ClientID, "type", clipLog(env.Type, maxLoggedType), "remoteAddr", ip)
@@ -485,6 +492,106 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			}
 			s.auditClientCommand(hello.ClientID, ip, env)
 			s.hub.HandleClientCommand(hello.ClientID, env)
+		}
+	}
+}
+
+func (s *Server) handleLauncherWS(w http.ResponseWriter, r *http.Request) {
+	ip := s.remoteIP(r)
+	release, ok := s.admitWS(w, ip, "launcher")
+	if !ok {
+		return
+	}
+	defer release()
+	up := s.upgrader()
+	conn, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		s.logger.Warn("launcher websocket upgrade failed", "remoteAddr", ip, "error", err.Error())
+		return
+	}
+	defer conn.Close()
+
+	conn.SetReadLimit(s.cfg.MaxMessageBytes)
+	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.AuthTimeout))
+
+	var helloEnv protocol.Envelope
+	if err := conn.ReadJSON(&helloEnv); err != nil || helloEnv.Type != protocol.TypeLauncherHello {
+		s.logger.Warn("launcher hello invalid", "remoteAddr", ip, "error", errString(err))
+		s.sendWSError(conn, "", "auth_required", "expected launcher.hello first frame")
+		return
+	}
+	hello, err := protocol.DecodePayload[protocol.LauncherHelloPayload](helloEnv.Payload)
+	if err == nil {
+		err = hello.Validate()
+	}
+	if err != nil {
+		s.logger.Warn("launcher hello payload invalid", "remoteAddr", ip, "error", err.Error())
+		s.sendWSError(conn, "", "invalid_hello", "invalid launcher.hello payload")
+		return
+	}
+	if hello.ProtocolVersion != 0 && hello.ProtocolVersion != protocol.ProtocolVersion {
+		s.logger.Warn("launcher unsupported protocol version", "launcherId", hello.LauncherID, "protocolVersion", hello.ProtocolVersion, "remoteAddr", ip)
+		s.sendWSError(conn, "", "unsupported_protocol", "unsupported protocol version")
+		return
+	}
+	if !tokenMatchesAny(s.tokens(), hello.ServerToken, s.cfg.DevNoAuth) {
+		s.authFailures.Add(1)
+		s.limiter.recordFailure(ip)
+		s.logger.Warn("launcher auth failed", "launcherId", hello.LauncherID, "host", clipLog(hello.Host, maxLoggedID), "remoteAddr", ip)
+		s.sendWSError(conn, "", "unauthorized", "invalid server token")
+		return
+	}
+	s.limiter.reset(ip)
+	release()
+	_ = conn.SetReadDeadline(time.Time{})
+
+	peer := newWSPeer(conn, s.cfg.PingInterval, launcherQueueSize)
+	peer.logger = s.logger
+	peer.role = "launcher"
+	peer.id = hello.LauncherID
+	peer.onDrop = func() { s.droppedFrames.Add(1) }
+	replaced := func() {
+		msg := websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "replaced")
+		_ = conn.WriteControl(websocket.CloseMessage, msg, time.Now().Add(time.Second))
+		_ = conn.Close()
+	}
+	gen := s.hub.RegisterLauncher(hello, peer.enqueue, func() { go replaced() })
+	s.logger.Info("launcher connected", "launcherId", hello.LauncherID, "host", clipLog(hello.Host, maxLoggedID), "remoteAddr", ip)
+	s.registerPeer(peer)
+	defer func() {
+		s.unregisterPeer(peer)
+		peer.close()
+		s.hub.UnregisterLauncher(hello.LauncherID, gen)
+		s.logger.Info("launcher disconnected", "launcherId", hello.LauncherID)
+	}()
+
+	go peer.writeLoop()
+
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.PingInterval * 2))
+		return nil
+	})
+	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.PingInterval * 2))
+
+	for {
+		var env protocol.Envelope
+		if err := conn.ReadJSON(&env); err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+				s.logger.Warn("launcher read error", "launcherId", hello.LauncherID, "error", err.Error())
+			} else {
+				s.logger.Debug("launcher read loop ended", "launcherId", hello.LauncherID, "error", err.Error())
+			}
+			return
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.PingInterval * 2))
+		if env.Type == protocol.TypePing {
+			if pong, err := protocol.NewEnvelope(protocol.TypePong, "", nil); err == nil {
+				peer.enqueue(pong)
+			}
+			continue
+		}
+		if !s.hub.HandleLauncherEvent(hello.LauncherID, env) {
+			s.logger.Warn("launcher message type ignored", "launcherId", hello.LauncherID, "type", clipLog(env.Type, maxLoggedType))
 		}
 	}
 }

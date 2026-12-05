@@ -67,5 +67,8 @@ export async function loadExtensionConfig(options: ConfigLoadOptions): Promise<L
 			`ignored in ${projectPath}: ${applied.ignored.join(", ")} (project config may only tighten security; set these in ${userPath})`,
 		);
 	}
-	return { config: applied.config, warnings };
+	// A launcher-started session has nobody at a terminal to read a pairing code,
+	// so a project file may not turn pairing back on for it.
+	const final = options.env.PI_REMOTE_LAUNCHED === "1" ? { ...applied.config, requirePairing: false } : applied.config;
+	return { config: final, warnings };
 }

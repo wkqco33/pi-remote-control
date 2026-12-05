@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 웹에서 새 `pi` 세션을 시작하는 런처를 추가했습니다. 확장 패키지의 `pi-remote-launcher` 데몬이 릴레이의 `/ws/launcher`에 접속해 있다가 `session.spawn` 요청이 오면 허용 루트 아래 폴더에서 `pi --mode rpc`를 실행합니다. 웹 사이드바에 `New pi session` 버튼이 생기고, 경로는 런처가 `realpath` 기준으로 허용 루트 안인지 검사합니다. `autoPair`를 켠 런처가 띄운 세션은 페어링을 건너뜁니다(`PI_REMOTE_LAUNCHED=1`). 새 메시지 `launcher.hello`, `launchers.update`, `session.spawn`, `spawn.result`와 `client.welcome.launchers`, `pi_remote_launchers` 지표가 추가됩니다.
 - 토큰 교체를 위한 이전 토큰 설정(`PI_REMOTE_PREVIOUS_SERVER_TOKENS`, `--previous-tokens`)을 추가했습니다. 이전 토큰은 에이전트, 클라이언트, `/api/sessions`, 브라우저 로그인에서 계속 허용되고, 이전 토큰으로 서명된 쿠키도 같은 클라이언트 ID로 유지됩니다.
 - 클라이언트가 보낼 수 있는 명령을 허용 목록(`prompt.send`, `turn.abort`, `approval.response`, `approval.mode`, `pair.submit`, `commands.request`, `digest.request`)으로 제한합니다. 그 외 타입은 `unsupported_type` 오류로 거절합니다.
 - 허용된 클라이언트 명령마다 감사 로그(`client command`)를 남깁니다. 프롬프트 본문, 첨부, 페어링 코드는 기록하지 않습니다.

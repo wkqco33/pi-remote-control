@@ -37,6 +37,10 @@ go run ./cmd/pi-remote-server
 
 `GET /metrics`는 Prometheus 텍스트 형식(0.0.4)으로 세션/클라이언트 수, 인증 실패, 속도 제한, 드롭 프레임, 거절된 연결, 에이전트 교체, 명령 종류별 수를 제공합니다. `/api/sessions`와 같은 Bearer 토큰이 필요하며 같은 인증 실패 제한을 받습니다.
 
+#### 웹에서 새 pi 세션 시작
+
+각 머신에서 `pi-remote-launcher`(확장 패키지에 포함)를 실행해 두면, 웹 사이드바의 **New pi session** 버튼으로 그 머신의 허용 폴더에서 새 `pi`를 띄울 수 있습니다. 허용 루트와 `autoPair` 같은 설정, 보안 참고는 [확장 README의 런처 절](extension/README.md#런처-pi-remote-launcher)을 보세요. 프로토콜은 [docs/protocol.md](docs/protocol.md)에 있습니다.
+
 #### 토큰 교체 절차
 
 1. 새 토큰을 만들고 서버에 `PI_REMOTE_SERVER_TOKEN=<새 토큰>`, `PI_REMOTE_PREVIOUS_SERVER_TOKENS=<기존 토큰>`으로 재시작합니다. 기존 확장과 브라우저 쿠키는 그대로 동작합니다.

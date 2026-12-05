@@ -36,6 +36,9 @@ type Hub struct {
 	agents         map[string]*agentEntry
 	clients        map[string]*clientEntry
 	onAgentReplace func(sessionID string)
+	launchers      map[string]*launcherEntry
+	spawnTimes     map[string][]time.Time
+	now            func() time.Time
 }
 
 func New(ringSize int, ringBytes int64) *Hub {
@@ -47,6 +50,10 @@ func New(ringSize int, ringBytes int64) *Hub {
 		ringBytes: ringBytes,
 		agents:    make(map[string]*agentEntry),
 		clients:   make(map[string]*clientEntry),
+
+		launchers:  make(map[string]*launcherEntry),
+		spawnTimes: make(map[string][]time.Time),
+		now:        time.Now,
 	}
 }
 
@@ -146,11 +153,13 @@ func (h *Hub) RegisterClient(clientID string, send SendFunc) (uint64, protocol.C
 		subscriptions: make(map[string]struct{}),
 	}
 	sessions := h.listSessionsLocked()
+	launchers := h.listLaunchersLocked()
 	h.mu.Unlock()
 
 	return gen, protocol.ClientWelcomePayload{
-		ClientID: clientID,
-		Sessions: sessions,
+		ClientID:  clientID,
+		Sessions:  sessions,
+		Launchers: launchers,
 	}
 }
 
@@ -163,6 +172,7 @@ func (h *Hub) UnregisterClient(clientID string, gen uint64) {
 		return
 	}
 	delete(h.clients, clientID)
+	// The spawn window outlives the connection so reconnecting does not reset it.
 }
 
 // Subscribe attaches a client to a session and restores history and pairing state.

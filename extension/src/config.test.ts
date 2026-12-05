@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { expandHomePath, parseRemoteConfig, parseTokenFileContent, resolveRemoteConfig } from "./config.js";
 
 describe("remote config", () => {
+	it("drops the pairing requirement for sessions started by the launcher", () => {
+		const { config } = parseRemoteConfig({ requirePairing: true });
+		expect(resolveRemoteConfig(config, { PI_REMOTE_LAUNCHED: "1" }).requirePairing).toBe(false);
+		expect(resolveRemoteConfig(config, { PI_REMOTE_LAUNCHED: "0" }).requirePairing).toBe(true);
+		expect(resolveRemoteConfig(config, { PI_REMOTE_LAUNCHED: "true" }).requirePairing).toBe(true);
+		expect(resolveRemoteConfig(config, {}).requirePairing).toBe(true);
+	});
+
 	it("defaults to token-only control and respects a pairing override", () => {
 		expect(resolveRemoteConfig({}, {}).requirePairing).toBe(false);
 		const { config } = parseRemoteConfig({ requirePairing: true });
