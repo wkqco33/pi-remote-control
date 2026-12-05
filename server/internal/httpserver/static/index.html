@@ -42,9 +42,11 @@
           <h1 id="active-session-title" class="session-title">No session selected</h1>
           <div id="active-session-sub" class="session-sub">Connect to a running pi session from the sidebar.</div>
         </div>
+        <select id="model-select" class="select-sm model-select" aria-label="Model" title="Model" disabled></select>
         <div class="topbar-actions d-flex">
           <button id="btn-auto-approve" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" title="Auto-approve tool requests for this session" disabled>Auto-approve: Off</button>
           <button id="btn-digest" class="btn btn-ghost btn-sm" type="button" disabled>Digest</button>
+          <button id="btn-new-session" class="btn btn-ghost btn-sm" type="button" title="Start a new pi session (clears the conversation)" hidden disabled>New session</button>
           <button id="btn-abort" class="btn btn-danger btn-sm" type="button" disabled>Abort</button>
         </div>
       </header>
@@ -145,6 +147,8 @@
   <script src="/notify.js"></script>
   <script src="/sessions.js"></script>
   <script src="/commands.js"></script>
+  <script src="/model-picker.js"></script>
+  <script src="/new-session.js"></script>
   <script src="/browser-auth.js"></script>
   <script src="/session-view.js"></script>
   <script src="/pairing-panel.js"></script>

@@ -17,13 +17,14 @@ describe("routeSlashInput", () => {
 	});
 
 	it("rejects extension commands, even when a template shares the name", () => {
-		for (const text of ["/remote auto on", "/deploy now", "/deploy:1", "/new", "/unknown"]) {
+		for (const text of ["/remote auto on", "/deploy now", "/deploy:1", "/unknown"]) {
 			expect(routeSlashInput(text, commands).kind, text).toBe("reject");
 		}
 	});
 
 	it("routes built-ins ahead of templates", () => {
 		expect(routeSlashInput("/model  a/b ", commands)).toEqual({ kind: "builtin", name: "model", args: "a/b" });
+		expect(routeSlashInput("/new", commands)).toEqual({ kind: "builtin", name: "new", args: "" });
 		expect(routeSlashInput("/compact keep\nthe plan", commands)).toMatchObject({ name: "compact", args: "keep\nthe plan" });
 	});
 
@@ -36,7 +37,7 @@ describe("routeSlashInput", () => {
 
 	it("lists only commands that can run", () => {
 		expect(buildCommandCatalog(commands).map((command) => command.name)).toEqual([
-			"compact", "model", "thinking", "review", "skill:verify",
+			"compact", "model", "thinking", "new", "review", "skill:verify",
 		]);
 		expect(buildCommandCatalog([], { maintenance: true }).map((command) => command.name)).toContain("update");
 	});

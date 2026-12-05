@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 웹에서 새 세션을 시작할 수 있습니다. `/new` 명령과 상단 `New session` 버튼(두 번 눌러 확인)을 추가했고, 웹은 `session.replaced`로 교체된 세션을 따라가며 페어링은 새 세션으로 이어집니다. `agent.hello`에 `previousSessionId`가 추가됩니다.
+- 웹 상단에 모델 드롭다운을 추가했습니다. 기존 `/model provider/id` 경로를 그대로 사용하며, `agent.hello`와 `session.state`에 `modelRef`(`provider/id`)를 더하고 로컬에서 모델이 바뀌면 상태를 다시 보냅니다.
+- 에이전트가 다시 연결되면 웹이 명령·모델 카탈로그를 새로 받습니다.
+- 릴레이가 세션 ID를 검증합니다(1~128자, 영숫자와 `._:-`). 형식이 잘못된 `previousSessionId`는 무시합니다.
+
 ## 0.4.1 - 2026-12-01
 
 - 릴레이 서버 CLI를 `wcli` 기반으로 개편하고 `token`, `health`, `completion` 서브커맨드와 `--log-level` 옵션을 추가했습니다.

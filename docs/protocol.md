@@ -23,8 +23,8 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 
 ## Message Types
 ### Agent -> Server
-- `agent.hello`: `{ serverToken, sessionId, sessionName?, host, cwd, branch?, model?, state, requirePairing, protocolVersion: 1, autoApprove?, extensionVersion? }`
-- `session.state`: `{ state, sessionName?, branch?, model?, runningTool?, autoApprove? }`. `autoApprove`는 `sessions.update`의 세션 요약에도 반영됩니다. 필드가 없으면 에이전트 측 자동 승인을 지원하지 않는 확장입니다.
+- `agent.hello`: `{ serverToken, sessionId, sessionName?, host, cwd, branch?, model?, modelRef?, state, requirePairing, protocolVersion: 1, autoApprove?, extensionVersion?, previousSessionId? }`. `previousSessionId`는 `/new`로 세션이 교체된 직후에만 담으며, 릴레이가 `session.replaced`를 보내는 근거가 됩니다.
+- `session.state`: `{ state, sessionName?, branch?, model?, modelRef?, runningTool?, autoApprove? }`. `modelRef`는 `provider/id` 형식의 현재 모델이며 `commands.snapshot.models` 항목과 정확히 비교할 수 있습니다(`model`은 id만 담습니다). 확장은 `/model`, Ctrl+P, `pi.setModel()`로 모델이 바뀔 때마다 `session.state`를 다시 보냅니다. `autoApprove`는 `sessions.update`의 세션 요약에도 반영됩니다. 필드가 없으면 에이전트 측 자동 승인을 지원하지 않는 확장입니다.
 - `history.snapshot`: `{ items: [{ role, text, ts? }], paired? }`. 도구 호출 항목은 `{ role: "tool", text: <toolName>, toolCallId, status: "running"|"done"|"failed"|"interrupted", durationMs?, ts? }`이며 도구 인자와 결과는 담지 않습니다. 메시지는 최근 40개, 도구 호출은 최근 100개까지 보냅니다. 개인 응답에는 최상위 `clientId`가 포함되며, 기존 이벤트의 마지막 위치를 `seq`로 전달합니다.
 - `stream.start`: `{}`
 - `stream.delta`: `{ kind: "text"|"thinking", delta }`. 확장은 약 50ms 동안 받은 조각을 묶어 보내며, 다른 프레임을 보내기 전에는 남은 조각을 먼저 보냅니다.
@@ -42,12 +42,15 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - 페어링 이벤트는 최상위 `clientId`로 지정된 구독자에게만 전달되며 리플레이 버퍼에 저장하지 않습니다.
 - `pong`
 
+### Server -> Client
+- `session.replaced`: `{ from, to }`. 새 세션의 `agent.hello`가 `previousSessionId`를 담아 도착하면 릴레이가 연결된 모든 클라이언트에 보냅니다(`sessionId`는 새 세션). 누구도 자동으로 구독시키지 않으며, 이전 세션을 보고 있던 웹이 `to`를 선택해 구독합니다. 확장은 페어링된 브라우저 목록을 새 세션에 넘기므로 다시 페어링하지 않아도 됩니다.
+
 ### Client -> Server -> Agent
 - `client.hello`: `{ serverToken?, clientId }`. 쿠키로 인증하는 웹 클라이언트는 `serverToken`을 생략합니다. 서버는 `client.welcome`으로 응답하며, 쿠키 인증에서는 쿠키와 탭 식별자에 연결된 `clientId`를 반환합니다.
 - `session.subscribe`: `{ sessionId, lastSeq? }`. 여러 세션에 구독할 수 있습니다. 릴레이는 `lastSeq` 이후 이벤트를 복구할 수 있으면 리플레이하고, 에이전트에 `history.request`의 `pairStatusOnly: true`로 페어링 상태만 요청합니다. 최초 구독이나 전체 리플레이가 불가능할 때는 히스토리 스냅샷을 요청합니다.
 - `session.unsubscribe`: `{ sessionId }`
 - `pair.submit`: `{ sessionId, code }`
-- `prompt.send`: `{ sessionId, text, deliverAs?: "steer"|"followUp", images?: [{ mediaType, data }] }`. `/`로 시작하는 `text`는 확장이 명령으로 해석합니다. 프롬프트 템플릿과 스킬은 확장하고, `/compact`, `/model`, `/thinking`은 확장 API로 실행합니다. `/update`와 `/reload`는 `remoteUpdate`를 켠 경우에만 실행합니다. 확장 명령과 알 수 없는 명령은 거절합니다. `//`로 시작하면 `/` 하나를 제거한 일반 텍스트이며, 첫 단어에 `/`가 더 있으면 파일 경로로 보고 그대로 전달합니다.
+- `prompt.send`: `{ sessionId, text, deliverAs?: "steer"|"followUp", images?: [{ mediaType, data }] }`. `/`로 시작하는 `text`는 확장이 명령으로 해석합니다. 프롬프트 템플릿과 스킬은 확장하고, `/compact`, `/model`, `/thinking`, `/new`는 확장 API로 실행합니다. `/new`는 작업 중이거나 인자·이미지가 있으면 거절하며, 성공 결과를 먼저 보낸 뒤 `pi`의 `/new`와 같이 세션을 교체합니다. `/update`와 `/reload`는 `remoteUpdate`를 켠 경우에만 실행합니다. 확장 명령과 알 수 없는 명령은 거절합니다. `//`로 시작하면 `/` 하나를 제거한 일반 텍스트이며, 첫 단어에 `/`가 더 있으면 파일 경로로 보고 그대로 전달합니다.
 - `turn.abort`: `{ sessionId }`
 - `approval.response`: `{ sessionId, requestId, approved }`
 - `approval.mode`: `{ sessionId, autoApprove }`. 에이전트의 자동 승인 모드를 변경합니다. 페어링을 요구하는 세션은 페어링한 클라이언트만 변경할 수 있습니다.

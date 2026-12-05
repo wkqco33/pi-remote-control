@@ -14,13 +14,17 @@ const paired = () => {
 
 test("keeps what it learned until the agent reconnects", () => {
   const view = paired();
-  Object.assign(view, { approvals: [1], digest: "d", digestOpen: true, draft: "text" });
+  Object.assign(view, {
+    approvals: [1], digest: "d", digestOpen: true, draft: "text",
+    catalog: { models: [] }, catalogRequested: true, modelPending: "a/b",
+  });
   assert.equal(sessionView.updateSummary(view, summary({ state: "busy" })), false);
   assert.equal(view.paired, true);
   assert.equal(sessionView.updateSummary(view, summary({ connectedAt: 2 })), true);
   assert.deepEqual(
     [view.paired, view.approvals.length, view.digest, view.digestOpen, view.loading, view.draft],
     [undefined, 0, "", false, true, "text"]);
+  assert.deepEqual([view.catalog, view.catalogRequested, view.modelPending], [null, false, ""]);
   assert.equal(sessionView.updateSummary(view, undefined), true);
   assert.equal(view.loading, false);
 });

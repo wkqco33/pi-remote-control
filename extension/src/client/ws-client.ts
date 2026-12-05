@@ -31,6 +31,8 @@ export interface AgentHelloInfo {
 	readonly requirePairing: boolean;
 	readonly autoApprove?: boolean;
 	readonly extensionVersion?: string;
+	/** Set after /new so the relay can tell browsers to follow the replacement. */
+	readonly previousSessionId?: string;
 }
 
 export interface WsClientOptions {

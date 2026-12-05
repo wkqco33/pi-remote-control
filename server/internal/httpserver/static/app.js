@@ -10,6 +10,9 @@
   const timeline = byId("timeline");
   const fileInput = byId("file-input");
   const mode = byId("deliver-mode");
+  const modelSelect = byId("model-select");
+  const newSessionConfirm = window.PiNewSession.create();
+  let newSessionTimer = 0;
   const views = new Map();
   let sessions = [];
   let active = null;
@@ -127,6 +130,7 @@
       commandMenu.reset();
       mode.value = active.mode;
       pairing.clearInput();
+      disarmNewSession();
       timeline.replaceChildren(active.thread);
       attachments.render();
     }
@@ -160,6 +164,29 @@
     byId("btn-send").disabled = !enabled;
     byId("btn-digest").disabled = !enabled;
     byId("btn-abort").disabled = !enabled || active.summary.state !== "busy";
+    renderNewSession(enabled);
+    renderModel(enabled);
+  }
+
+  function renderNewSession(enabled) {
+    const button = byId("btn-new-session");
+    const armed = window.PiNewSession.isArmed(newSessionConfirm, Date.now());
+    button.hidden = !window.PiNewSession.supported(active);
+    button.disabled = !enabled || !window.PiNewSession.enabled(active, enabled);
+    button.classList.toggle("btn-danger", armed);
+    button.textContent = window.PiNewSession.label(armed);
+  }
+
+  function disarmNewSession() {
+    clearTimeout(newSessionTimer);
+    window.PiNewSession.reset(newSessionConfirm);
+  }
+
+  function renderModel(enabled = controllable(active)) {
+    if (enabled && !active.catalog && !active.catalogRequested) {
+      active.catalogRequested = Boolean(sendTo(active, "commands.request"));
+    }
+    window.PiModelPicker.render(modelSelect, active, enabled);
   }
 
   function renderEmptyState() {
@@ -210,6 +237,19 @@
       updateSessions(payload.sessions || []);
       return;
     }
+    if (env.type === "session.replaced") {
+      // The envelope carries the new id, which may not have a view yet.
+      const to = window.PiNewSession.followTarget(payload, active?.id, lastSession);
+      const next = to && sessions.find((s) => s.sessionId === to);
+      if (next) {
+        selectSession(next);
+        // The history snapshot replaces the thread, so add the notice after it arrives.
+        if (active.loading) active.notice = "Started a new session.";
+        else conversation.appendMessage(active, "system", "Started a new session.");
+        renderActive();
+      }
+      return;
+    }
     const view = views.get(env.sessionId);
     if (env.type === "error") {
       const target = view || active;
@@ -228,6 +268,10 @@
       case "history.snapshot":
         sessionView.applyHistory(view, payload);
         conversation.applyEvent(view, env);
+        if (view.notice) {
+          conversation.appendMessage(view, "system", view.notice);
+          view.notice = "";
+        }
         break;
       case "pair.status":
         sessionView.applyPairStatus(view, payload);
@@ -249,6 +293,7 @@
         break;
       case "commands.snapshot":
         view.catalog = payload;
+        if (view === active) renderModel();
         if (view === active && document.activeElement === prompt) commandMenu.update();
         return;
       case "digest.snapshot":
@@ -259,6 +304,10 @@
       case "session.offline":
         updateSessions(sessions.filter((s) => s.sessionId !== view.id));
         return;
+      case "command.result":
+        window.PiModelPicker.commandResult(view, payload);
+        if (!conversation.applyEvent(view, env)) return;
+        break;
       default:
         if (!conversation.applyEvent(view, env)) return;
     }
@@ -290,6 +339,17 @@
   byId("btn-reject-tool").onclick = () => respondApproval(false);
   byId("btn-auto-approve").onclick = () => setAutoApprove(!approvals.isAuto(active));
   byId("btn-digest").onclick = () => { if (controllable(active)) sendTo(active, "digest.request"); };
+  byId("btn-new-session").onclick = () => {
+    if (!controllable(active) || active.summary.state === "busy") return;
+    if (window.PiNewSession.press(newSessionConfirm, Date.now()) === "send") {
+      disarmNewSession();
+      sendTo(active, "prompt.send", { text: "/new" });
+    } else {
+      clearTimeout(newSessionTimer);
+      newSessionTimer = setTimeout(renderActive, window.PiNewSession.CONFIRM_MS);
+    }
+    renderActive();
+  };
   byId("btn-close-digest").onclick = () => { active.digestOpen = false; renderActive(); };
   byId("btn-abort").onclick = () => { if (controllable(active)) sendTo(active, "turn.abort"); };
   byId("session-filter").oninput = renderSessions;
@@ -298,6 +358,12 @@
     commandMenu.update();
   };
   mode.onchange = () => { if (active) active.mode = mode.value; };
+  modelSelect.onchange = () => {
+    if (!controllable(active)) return;
+    const text = window.PiModelPicker.choose(active, modelSelect.value);
+    if (text && !sendTo(active, "prompt.send", { text })) active.modelPending = "";
+    renderModel();
+  };
 
   function submitPrompt() {
     if (!controllable(active)) return;

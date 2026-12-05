@@ -113,6 +113,32 @@ try {
 	assert.deepEqual(prompts, ["hello pi"]);
 	assert.ok(received.some((m) => m.type === "stream.end" && m.payload.text === "echo: hello pi"), "expected streamed reply");
 
+	// /new: a replacement agent that names its predecessor reaches every browser as session.replaced.
+	const agentB = new WebSocket(`ws://127.0.0.1:${PORT}/ws/agent`);
+	await once(agentB, "open");
+	agentB.send(
+		JSON.stringify({
+			type: "agent.hello",
+			sessionId: "e2e-sess-2",
+			payload: {
+				serverToken: TOKEN,
+				sessionId: "e2e-sess-2",
+				previousSessionId: "e2e-sess-1",
+				host: "e2e-host",
+				cwd: "/tmp/e2e",
+				state: "idle",
+				requirePairing: true,
+				protocolVersion: 1,
+			},
+		}),
+	);
+	await delay(200);
+	const replaced = received.find((m) => m.type === "session.replaced");
+	assert.ok(replaced, "expected session.replaced");
+	assert.deepEqual(replaced.payload, { from: "e2e-sess-1", to: "e2e-sess-2" });
+	assert.equal(replaced.sessionId, "e2e-sess-2");
+	agentB.close();
+
 	web.close();
 	bridge.stop();
 	wsClient.stop();

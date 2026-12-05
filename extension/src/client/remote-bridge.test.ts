@@ -3,7 +3,11 @@ import { DEFAULT_REMOTE_CONFIG } from "../config.js";
 import type { WireEnvelope } from "../core/protocol.js";
 import { RemoteBridge, type RemoteHost, type TransportSink } from "./remote-bridge.js";
 
-function makeHarness(requirePairing = true, remoteUpdate: "off" | "self" | "all" = "off") {
+function makeHarness(
+	requirePairing = true,
+	remoteUpdate: "off" | "self" | "all" = "off",
+	extra: { idle?: boolean; trusted?: string[] } = {},
+) {
 	const sent: WireEnvelope[] = [];
 	const notices: string[] = [];
 	const prompts: Array<{ text: string; deliverAs?: string; expand?: boolean }> = [];
@@ -22,7 +26,9 @@ function makeHarness(requirePairing = true, remoteUpdate: "off" | "self" | "all"
 		sessionId: "sess-1",
 		host: "box",
 		cwd: "/repo",
-		isIdle: () => true,
+		model: "small",
+		modelRef: "acme/small",
+		isIdle: () => extra.idle ?? true,
 		sendPrompt: (text, opts) =>
 			prompts.push({ text, deliverAs: opts?.deliverAs, ...(opts?.expandPromptTemplates ? { expand: true } : {}) }),
 		listCommands: () => [
@@ -42,6 +48,7 @@ function makeHarness(requirePairing = true, remoteUpdate: "off" | "self" | "all"
 			return { code: 0, output: "updated sk-ant-api03-1234567890abcdef" };
 		},
 		reload: () => void calls.push("reload"),
+		newSession: () => void calls.push("new"),
 		abort: vi.fn(),
 		notify: (text) => notices.push(text),
 		getHistory: () => [{ role: "user", text: "hi" }],
@@ -53,6 +60,7 @@ function makeHarness(requirePairing = true, remoteUpdate: "off" | "self" | "all"
 		config: { ...DEFAULT_REMOTE_CONFIG, requirePairing, remoteUpdate, approvalTimeoutMs: 5000 },
 		host,
 		sink,
+		...(extra.trusted ? { initialTrustedClients: extra.trusted } : {}),
 	});
 	return { bridge, sent, notices, prompts, calls, host };
 }
@@ -138,6 +146,12 @@ describe("RemoteBridge", () => {
 		expect(sent.at(-1)?.type).toBe("session.state");
 	});
 
+	it("reports the provider-qualified model in session.state", () => {
+		const { bridge, sent } = makeHarness(false);
+		bridge.refreshState();
+		expect(sent.at(-1)).toMatchObject({ type: "session.state", payload: { model: "small", modelRef: "acme/small" } });
+	});
+
 	it("refuses to compact while the agent is working", async () => {
 		const { bridge, sent, calls, host } = makeHarness(false);
 		host.isIdle = () => false;
@@ -168,6 +182,36 @@ describe("RemoteBridge", () => {
 			expect(prompts).toEqual([]);
 			expect(JSON.stringify(sent)).not.toContain("1234567890abcdef");
 		}
+	});
+
+	it("starts a new session from the web, answering before the connection drops", async () => {
+		const idle = makeHarness(false);
+		await idle.bridge.handleServerMessage({ type: "prompt.send", clientId: "web-1", text: "/new" });
+		expect(idle.sent.at(-1)).toMatchObject({ type: "command.result", payload: { command: "new", ok: true } });
+		expect(idle.calls).toEqual(["new"]);
+
+		const busy = makeHarness(false, "off", { idle: false });
+		await busy.bridge.handleServerMessage({ type: "prompt.send", clientId: "web-1", text: "/new" });
+		await busy.bridge.handleServerMessage({ type: "prompt.send", clientId: "web-1", text: "/new now" });
+		await busy.bridge.handleServerMessage({
+			type: "prompt.send",
+			clientId: "web-1",
+			text: "/new",
+			images: [{ mediaType: "image/png", data: "AAAA" }],
+		});
+		expect(busy.calls).toEqual([]);
+		expect(busy.sent.map((e) => (e.payload as { ok: boolean }).ok)).toEqual([false, false, false]);
+		expect(JSON.stringify(busy.sent[0])).toContain("before /new");
+		expect(JSON.stringify(busy.sent[1])).toContain("Usage: /new");
+	});
+
+	it("keeps clients paired in the replaced session trusted", async () => {
+		const { bridge, sent } = makeHarness(true, "off", { trusted: ["web-1"] });
+		expect(bridge.trustedClientIds()).toEqual(["web-1"]);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		expect(sent.at(-1)).toMatchObject({ type: "history.snapshot", payload: { paired: true } });
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-2" });
+		expect(sent.at(-1)).toMatchObject({ type: "pair.required", clientId: "web-2" });
 	});
 
 	it("coalesces stream deltas and keeps them ahead of later frames", () => {

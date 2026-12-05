@@ -9,7 +9,7 @@ export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhi
 
 export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-export type BuiltinCommandName = "compact" | "model" | "thinking" | "update" | "reload";
+export type BuiltinCommandName = "compact" | "model" | "thinking" | "new" | "update" | "reload";
 
 const MAINTENANCE_COMMANDS: readonly BuiltinCommandName[] = ["update", "reload"];
 
@@ -29,6 +29,7 @@ export const BUILTIN_COMMANDS: readonly (CatalogCommand & { readonly name: Built
 	{ name: "compact", source: "builtin", description: "Compact the session context [instructions]" },
 	{ name: "model", source: "builtin", description: "Show or change the model [provider/id]" },
 	{ name: "thinking", source: "builtin", description: "Show or change the thinking level [level]" },
+	{ name: "new", source: "builtin", description: "Start a new session (clears the conversation)" },
 	{ name: "update", source: "builtin", description: "Update pi extensions [self]" },
 	{ name: "reload", source: "builtin", description: "Reload pi extensions, skills, and prompts" },
 ];

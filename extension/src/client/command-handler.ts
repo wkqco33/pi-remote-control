@@ -48,7 +48,7 @@ function runThinking(host: BuiltinHost, level: string): CommandResult {
 	return success(applied === next ? `Thinking level set to ${applied}.` : `Thinking level set to ${applied}; this model does not support ${next}.`);
 }
 
-export type SessionCommandName = Exclude<BuiltinCommandName, "update" | "reload">;
+export type SessionCommandName = Exclude<BuiltinCommandName, "new" | "update" | "reload">;
 
 export async function runBuiltinCommand(host: BuiltinHost, name: SessionCommandName, args: string): Promise<CommandResult> {
 	try {

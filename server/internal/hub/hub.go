@@ -79,6 +79,7 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 			Cwd:              hello.Cwd,
 			Branch:           hello.Branch,
 			Model:            hello.Model,
+			ModelRef:         hello.ModelRef,
 			State:            state,
 			RequirePairing:   hello.RequirePairing,
 			AutoApprove:      hello.AutoApprove,
@@ -90,6 +91,7 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 	sessions := h.listSessionsLocked()
 	clients := h.snapshotClientsLocked()
 	h.broadcastSessionsUpdate(clients, sessions)
+	h.broadcastSessionReplaced(clients, hello)
 	h.mu.Unlock()
 	if exists && h.onAgentReplace != nil {
 		h.onAgentReplace(hello.SessionID)
@@ -240,6 +242,9 @@ func (h *Hub) HandleAgentEvent(sessionID string, env protocol.Envelope) {
 			if st.Model != "" {
 				agent.summary.Model = st.Model
 			}
+			if st.ModelRef != "" {
+				agent.summary.ModelRef = st.ModelRef
+			}
 			agent.summary.RunningTool = st.RunningTool
 			if st.AutoApprove != nil {
 				agent.summary.AutoApprove = st.AutoApprove
@@ -371,6 +376,24 @@ func (h *Hub) broadcastSessionsUpdate(clients []*clientEntry, sessions []protoco
 	}
 	env, err := protocol.NewEnvelope(protocol.TypeSessionsUpdate, "", protocol.SessionsUpdatePayload{
 		Sessions: sessions,
+	})
+	if err != nil {
+		return
+	}
+	for _, c := range clients {
+		c.send(env)
+	}
+}
+
+// broadcastSessionReplaced tells every client that a session continues under a new id.
+// Nobody is subscribed on their behalf; the web decides whether to follow.
+func (h *Hub) broadcastSessionReplaced(clients []*clientEntry, hello protocol.AgentHelloPayload) {
+	if hello.PreviousSessionID == "" || hello.PreviousSessionID == hello.SessionID || len(clients) == 0 {
+		return
+	}
+	env, err := protocol.NewEnvelope(protocol.TypeSessionReplaced, hello.SessionID, protocol.SessionReplacedPayload{
+		From: hello.PreviousSessionID,
+		To:   hello.SessionID,
 	})
 	if err != nil {
 		return

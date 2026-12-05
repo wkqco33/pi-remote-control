@@ -182,7 +182,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hello, err := protocol.DecodePayload[protocol.AgentHelloPayload](helloEnv.Payload)
-	if err != nil || hello.SessionID == "" {
+	if err != nil || !protocol.ValidSessionID(hello.SessionID) {
 		s.logger.Warn("agent hello payload invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "invalid_hello", "invalid agent.hello payload")
 		return
@@ -191,6 +191,11 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("agent unsupported protocol version", "sessionId", hello.SessionID, "protocolVersion", hello.ProtocolVersion, "remoteAddr", ip)
 		s.sendWSError(conn, hello.SessionID, "unsupported_protocol", "unsupported protocol version")
 		return
+	}
+	if hello.PreviousSessionID != "" && !protocol.ValidSessionID(hello.PreviousSessionID) {
+		// Only used to let the web follow a replaced session, so drop it rather than refuse the agent.
+		s.logger.Warn("agent previousSessionId invalid", "sessionId", hello.SessionID, "remoteAddr", ip)
+		hello.PreviousSessionID = ""
 	}
 	if !tokenMatches(s.cfg.ServerToken, hello.ServerToken, s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
@@ -342,14 +347,14 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 			}
 		case protocol.TypeSessionSubscribe:
 			sub, err := protocol.DecodePayload[protocol.SessionSubscribePayload](env.Payload)
-			if err != nil || sub.SessionID == "" {
+			if err != nil || !protocol.ValidSessionID(sub.SessionID) {
 				s.logger.Warn("invalid session.subscribe payload", "clientId", hello.ClientID, "error", errString(err))
 				continue
 			}
 			s.hub.Subscribe(hello.ClientID, sub.SessionID, sub.LastSeq)
 		case protocol.TypeSessionUnsub:
 			sub, err := protocol.DecodePayload[protocol.SessionSubscribePayload](env.Payload)
-			if err != nil || sub.SessionID == "" {
+			if err != nil || !protocol.ValidSessionID(sub.SessionID) {
 				s.logger.Warn("invalid session.unsubscribe payload", "clientId", hello.ClientID, "error", errString(err))
 				continue
 			}

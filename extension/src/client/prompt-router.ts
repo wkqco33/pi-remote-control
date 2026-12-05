@@ -77,6 +77,18 @@ export class PromptRouter {
 			this.emitResult(name, { ok: false, message: "Another command is still running." });
 			return;
 		}
+		if (name === "new") {
+			if (args) {
+				this.emitResult(name, { ok: false, message: "Usage: /new" });
+			} else if (!this.options.host.isIdle()) {
+				this.emitResult(name, { ok: false, message: "Wait for the current work to finish, or abort it, before /new." });
+			} else {
+				// Replacing the session drops the connection, so the result goes out first.
+				this.emitResult(name, { ok: true, message: "Starting a new session." });
+				this.options.host.newSession();
+			}
+			return;
+		}
 		if (name === "reload") {
 			const result = this.maintenance.prepareReload(args);
 			this.emitResult(name, result);

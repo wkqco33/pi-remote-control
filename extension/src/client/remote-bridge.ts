@@ -21,6 +21,8 @@ export interface RemoteHost extends BuiltinHost, MaintenanceHost {
 	readonly host: string;
 	readonly cwd: string;
 	readonly branch?: string;
+	/** Current model as "provider/id", matching the entries of listModels(). */
+	readonly modelRef?: string;
 	listCommands(): CommandInfo[];
 	sendPrompt(
 		text: string,
@@ -31,6 +33,8 @@ export interface RemoteHost extends BuiltinHost, MaintenanceHost {
 	onStateChanged?(status: ConnectionStatus, trustedClients: number): void;
 	getHistory(): HistoryItem[];
 	getDigest(): Promise<string>;
+	/** Replaces the pi session, like the local /new. The connection drops afterwards. */
+	newSession(): void;
 	now(): number;
 	random(): number;
 }
@@ -77,7 +81,15 @@ export class RemoteBridge {
 	private readonly logger?: DiagnosticLogger;
 	private lastError?: string;
 
-	constructor(options: { config: RemoteControlConfig; host: RemoteHost; sink: TransportSink; logger?: DiagnosticLogger }) {
+	constructor(options: {
+		config: RemoteControlConfig;
+		host: RemoteHost;
+		sink: TransportSink;
+		logger?: DiagnosticLogger;
+		/** Browsers already paired in the session this one replaces. */
+		initialTrustedClients?: readonly string[];
+	}) {
+		for (const id of options.initialTrustedClients ?? []) this.trustedClients.add(id);
 		this.config = options.config;
 		this.host = options.host;
 		this.sink = options.sink;
@@ -117,6 +129,10 @@ export class RemoteBridge {
 			this.rejectAllApprovals();
 		}
 		this.host.onStateChanged?.(status, this.trustedClients.size);
+	}
+
+	trustedClientIds(): string[] {
+		return [...this.trustedClients];
 	}
 
 	stop(): void {
@@ -224,6 +240,11 @@ export class RemoteBridge {
 		}
 	}
 
+	/** Re-emits session state, keeping the running tool, after a change made outside the bridge. */
+	refreshState(): void {
+		this.emitSessionState(this.runningTool);
+	}
+
 	emitSessionState(runningTool?: string): void {
 		this.runningTool = runningTool;
 		this.send({
@@ -236,6 +257,7 @@ export class RemoteBridge {
 				...(this.host.sessionName ? { sessionName: this.host.sessionName } : {}),
 				...(this.host.branch ? { branch: this.host.branch } : {}),
 				...(this.host.model ? { model: this.host.model } : {}),
+				...(this.host.modelRef ? { modelRef: this.host.modelRef } : {}),
 				...(runningTool ? { runningTool } : {}),
 			},
 		});

@@ -18,6 +18,7 @@ const (
 	TypeSessionUnsub     = "session.unsubscribe"
 	TypeSessionState     = "session.state"
 	TypeSessionOffline   = "session.offline"
+	TypeSessionReplaced  = "session.replaced"
 	TypeHistoryRequest   = "history.request"
 	TypeHistorySnapshot  = "history.snapshot"
 	TypeStreamStart      = "stream.start"
@@ -63,11 +64,20 @@ type AgentHelloPayload struct {
 	Cwd              string `json:"cwd"`
 	Branch           string `json:"branch,omitempty"`
 	Model            string `json:"model,omitempty"`
+	ModelRef         string `json:"modelRef,omitempty"`
 	State            string `json:"state"`
 	RequirePairing   bool   `json:"requirePairing"`
 	AutoApprove      *bool  `json:"autoApprove,omitempty"`
 	ExtensionVersion string `json:"extensionVersion,omitempty"`
-	ProtocolVersion  int    `json:"protocolVersion"`
+	// PreviousSessionID is set after /new so browsers can follow the replacement.
+	PreviousSessionID string `json:"previousSessionId,omitempty"`
+	ProtocolVersion   int    `json:"protocolVersion"`
+}
+
+// SessionReplacedPayload tells clients that session From was replaced by session To.
+type SessionReplacedPayload struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type ClientHelloPayload struct {
@@ -82,6 +92,7 @@ type SessionSummary struct {
 	Cwd              string `json:"cwd"`
 	Branch           string `json:"branch,omitempty"`
 	Model            string `json:"model,omitempty"`
+	ModelRef         string `json:"modelRef,omitempty"`
 	State            string `json:"state"`
 	RunningTool      string `json:"runningTool,omitempty"`
 	RequirePairing   bool   `json:"requirePairing"`
@@ -111,6 +122,7 @@ type SessionStatePayload struct {
 	SessionName string `json:"sessionName,omitempty"`
 	Branch      string `json:"branch,omitempty"`
 	Model       string `json:"model,omitempty"`
+	ModelRef    string `json:"modelRef,omitempty"`
 	RunningTool string `json:"runningTool,omitempty"`
 	AutoApprove *bool  `json:"autoApprove,omitempty"`
 }
@@ -181,4 +193,25 @@ func DecodePayload[T any](raw json.RawMessage) (T, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+// MaxSessionIDLen bounds session ids accepted from agents and clients.
+const MaxSessionIDLen = 128
+
+// ValidSessionID reports whether id is a non-empty session id of at most
+// MaxSessionIDLen ASCII letters, digits, '.', '_', ':' or '-'. pi uses UUIDs.
+func ValidSessionID(id string) bool {
+	if id == "" || len(id) > MaxSessionIDLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == ':', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }

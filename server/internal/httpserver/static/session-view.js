@@ -27,6 +27,10 @@
       view.approvals = [];
       view.digest = "";
       view.digestOpen = false;
+      // A reloaded or updated extension may offer other models and commands.
+      view.catalog = null;
+      view.catalogRequested = false;
+      view.modelPending = "";
       view.loading = Boolean(summary);
     }
     view.summary = summary;

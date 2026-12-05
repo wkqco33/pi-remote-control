@@ -46,3 +46,22 @@ func TestDecodePayloadRejectsEmpty(t *testing.T) {
 		t.Fatal("expected error for empty payload")
 	}
 }
+
+func TestValidSessionID(t *testing.T) {
+	valid := []string{"s1", "ephemeral-1234", "0193f2a4-7b1c-7d3e-9f00-123456789abc", "a.b_c:d"}
+	for _, id := range valid {
+		if !ValidSessionID(id) {
+			t.Errorf("ValidSessionID(%q) = false, want true", id)
+		}
+	}
+	long := make([]byte, MaxSessionIDLen+1)
+	for i := range long {
+		long[i] = 'a'
+	}
+	invalid := []string{"", "a b", "a/b", "<script>", "세션", string(long)}
+	for _, id := range invalid {
+		if ValidSessionID(id) {
+			t.Errorf("ValidSessionID(%q) = true, want false", id)
+		}
+	}
+}

@@ -449,7 +449,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .btn-primary:not(:disabled):hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn-danger { color: var(--negative); background: transparent; }
 .btn-danger:not(:disabled):hover { background: var(--negative-bg); }
+.btn[hidden] { display: none; }
+#btn-new-session.btn-danger { border-color: var(--negative); }
 .select-sm { padding: var(--s1) var(--s2); font-size: 0.8125rem; }
+.model-select { flex: 0 1 14rem; min-width: 0; max-width: 14rem; text-overflow: ellipsis; }
+.model-select[hidden] { display: none; }
 
 .dialog {
   max-width: min(28rem, calc(100% - 2 * var(--s4)));
@@ -495,6 +499,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 }
 @media (max-width: 32rem) {
   .topbar { display: grid !important; grid-template-columns: auto minmax(0, 1fr); }
+  .model-select { grid-column: 1 / -1; max-width: none; width: 100%; }
   .topbar-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .topbar-actions .btn { min-height: 2.5rem; }
   .session-title { font-size: 1rem; }

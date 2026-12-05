@@ -197,6 +197,22 @@ func TestSessionStatePropagatesAutoApprove(t *testing.T) {
 	}
 }
 
+func TestSessionStatePropagatesModelRef(t *testing.T) {
+	h := New(8)
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", Model: "small", ModelRef: "acme/small"}, func(protocol.Envelope) bool { return true })
+	if got := h.ListSessions()[0].ModelRef; got != "acme/small" {
+		t.Fatalf("expected modelRef from hello, got %q", got)
+	}
+	env, err := protocol.NewEnvelope(protocol.TypeSessionState, "s1", protocol.SessionStatePayload{State: "idle", Model: "large", ModelRef: "acme/large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.HandleAgentEvent("s1", env)
+	if got := h.ListSessions()[0].ModelRef; got != "acme/large" {
+		t.Fatalf("expected modelRef from session.state, got %q", got)
+	}
+}
+
 func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
 	h := New(8)
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return true })
@@ -248,5 +264,49 @@ func TestHandleClientCommandReportsAgentBusyWhenSendFails(t *testing.T) {
 
 	if len(clientErrs) != 1 || clientErrs[0].Code != "agent_busy" {
 		t.Fatalf("expected agent_busy error, got %#v", clientErrs)
+	}
+}
+
+func TestSessionReplacedReachesEveryClientWithoutSubscribing(t *testing.T) {
+	h := New(8)
+	noop := func(protocol.Envelope) bool { return true }
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "old"}, noop)
+	a, b := &fakePeer{}, &fakePeer{}
+	h.RegisterClient("a", a.send)
+	h.RegisterClient("b", b.send)
+
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "new", PreviousSessionID: "old"}, noop)
+
+	for name, peer := range map[string]*fakePeer{"a": a, "b": b} {
+		var got []protocol.Envelope
+		for _, env := range peer.list() {
+			if env.Type == protocol.TypeSessionReplaced {
+				got = append(got, env)
+			}
+		}
+		if len(got) != 1 || got[0].SessionID != "new" {
+			t.Fatalf("client %s: expected one session.replaced for new, got %+v", name, got)
+		}
+		payload, err := protocol.DecodePayload[protocol.SessionReplacedPayload](got[0].Payload)
+		if err != nil || payload.From != "old" || payload.To != "new" {
+			t.Fatalf("client %s: unexpected payload %+v err=%v", name, payload, err)
+		}
+	}
+	if _, ok := h.clients["a"].subscriptions["new"]; ok {
+		t.Fatal("hub must not subscribe clients to the replacement")
+	}
+}
+
+func TestSessionReplacedSkippedWithoutRealPredecessor(t *testing.T) {
+	h := New(8)
+	peer := &fakePeer{}
+	h.RegisterClient("a", peer.send)
+	noop := func(protocol.Envelope) bool { return true }
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, noop)
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", PreviousSessionID: "s1"}, noop)
+	for _, env := range peer.list() {
+		if env.Type == protocol.TypeSessionReplaced {
+			t.Fatalf("unexpected session.replaced: %+v", env)
+		}
 	}
 }
