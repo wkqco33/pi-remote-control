@@ -63,3 +63,7 @@ jobs:
           mkdir -p bin
           (cd server && go build -o ../bin/pi-remote-server ./cmd/pi-remote-server)
           ./extension/node_modules/.bin/jiti scripts/e2e.mjs
+      - name: Browser smoke test (Chrome over CDP)
+        env:
+          SMOKE_REQUIRE_BROWSER: "1"
+        run: node scripts/browser-smoke.mjs

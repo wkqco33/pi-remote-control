@@ -26,6 +26,11 @@ tasks:
     cmds:
       - ./extension/node_modules/.bin/jiti scripts/e2e.mjs
 
+  smoke:
+    deps: [server:build]
+    cmds:
+      - node scripts/browser-smoke.mjs
+
   check:
     cmds:
       - task: server:test
@@ -33,3 +38,4 @@ tasks:
       - task: web:test
       - task: ext:check
       - task: e2e
+      - task: smoke
