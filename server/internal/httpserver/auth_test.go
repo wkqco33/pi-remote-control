@@ -23,7 +23,7 @@ func TestBrowserAuthLoginAndLogout(t *testing.T) {
 		AuthTimeout:     2 * time.Second,
 		PingInterval:    10 * time.Second,
 	}
-	ts := httptest.NewServer(New(cfg, hub.New(64), testLogger()).Handler())
+	ts := httptest.NewServer(New(cfg, hub.New(64, 1<<20), testLogger()).Handler())
 	defer ts.Close()
 
 	jar, err := cookiejar.New(nil)
@@ -148,7 +148,7 @@ func TestBrowserAuthCookieVerification(t *testing.T) {
 
 func TestBrowserAuthSecureBehindTLSProxy(t *testing.T) {
 	const dummyRelayToken = "test-relay-credential"
-	srv := New(config.Config{ServerToken: dummyRelayToken}, hub.New(64), testLogger())
+	srv := New(config.Config{ServerToken: dummyRelayToken}, hub.New(64, 1<<20), testLogger())
 	req := httptest.NewRequest(http.MethodPost, "http://relay.example/api/browser-auth", nil)
 	req.Header.Set("Origin", "https://relay.example")
 	req.Header.Set("Authorization", "Bearer "+dummyRelayToken)
@@ -164,7 +164,7 @@ func TestBrowserAuthSecureBehindTLSProxy(t *testing.T) {
 
 func TestBrowserAuthRequiresHTTPSOnPublicHost(t *testing.T) {
 	const dummyRelayToken = "test-relay-credential"
-	srv := New(config.Config{ServerToken: dummyRelayToken}, hub.New(64), testLogger())
+	srv := New(config.Config{ServerToken: dummyRelayToken}, hub.New(64, 1<<20), testLogger())
 	req := httptest.NewRequest(http.MethodPost, "http://relay.example/api/browser-auth", nil)
 	req.Header.Set("Origin", "http://relay.example")
 	req.Header.Set("Authorization", "Bearer "+dummyRelayToken)
@@ -176,7 +176,7 @@ func TestBrowserAuthRequiresHTTPSOnPublicHost(t *testing.T) {
 }
 
 func TestEmbeddedUIHasBrowserSecurityHeaders(t *testing.T) {
-	srv := New(config.Config{}, hub.New(64), testLogger())
+	srv := New(config.Config{}, hub.New(64, 1<<20), testLogger())
 	recorder := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	policy := recorder.Header().Get("Content-Security-Policy")

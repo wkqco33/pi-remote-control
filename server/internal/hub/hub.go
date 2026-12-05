@@ -31,20 +31,22 @@ type clientEntry struct {
 type Hub struct {
 	mu             sync.RWMutex
 	ringSize       int
+	ringBytes      int64
 	nextGen        uint64
 	agents         map[string]*agentEntry
 	clients        map[string]*clientEntry
 	onAgentReplace func(sessionID string)
 }
 
-func New(ringSize int) *Hub {
+func New(ringSize int, ringBytes int64) *Hub {
 	if ringSize < 1 {
 		ringSize = 1
 	}
 	return &Hub{
-		ringSize: ringSize,
-		agents:   make(map[string]*agentEntry),
-		clients:  make(map[string]*clientEntry),
+		ringSize:  ringSize,
+		ringBytes: ringBytes,
+		agents:    make(map[string]*agentEntry),
+		clients:   make(map[string]*clientEntry),
 	}
 }
 
@@ -60,7 +62,7 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 	if exists {
 		ring = existing.ring
 	} else {
-		ring = NewRingBuffer(h.ringSize)
+		ring = NewRingBuffer(h.ringSize, h.ringBytes)
 	}
 
 	state := hello.State

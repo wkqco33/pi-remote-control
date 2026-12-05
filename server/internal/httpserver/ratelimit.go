@@ -1,8 +1,6 @@
 package httpserver
 
 import (
-	"net"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -95,15 +93,4 @@ func (l *authLimiter) reset(ip string) {
 	l.mu.Lock()
 	delete(l.buckets, ip)
 	l.mu.Unlock()
-}
-
-func remoteIP(r *http.Request) string {
-	if r == nil || r.RemoteAddr == "" {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }

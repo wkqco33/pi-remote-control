@@ -116,7 +116,7 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	ip := remoteIP(r)
+	ip := s.remoteIP(r)
 	origin := browserOrigin(r)
 	if origin == "" {
 		s.logger.Warn("browser auth origin rejected", "remoteAddr", ip, "origin", r.Header.Get("Origin"), "host", r.Host)

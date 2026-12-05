@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 신뢰 프록시 설정(`PI_REMOTE_TRUSTED_PROXIES`, `--trusted-proxies`)을 추가했습니다. 프록시 뒤에서도 `X-Forwarded-For`로 실제 클라이언트 IP별 인증 실패 제한을 적용하며, 기본값(비어 있음)에서는 기존처럼 무시합니다.
+- WebSocket 업그레이드 전에 레이트 리미트를 검사해 429로 거절하고, 인증 전 연결 수를 전체 64개·IP당 8개로 제한합니다. `/healthz`에 `rejectedConnections` 메트릭이 추가됩니다.
+- 세션 링 버퍼에 바이트 예산(`PI_REMOTE_RING_BUFFER_BYTES`, 기본 16 MiB)을 추가하고 원형 버퍼로 재구현했습니다.
+- 종료 시 연결된 WebSocket에 close 1001을 보내 정리하고, 종료 중에는 `/readyz`가 503을 반환합니다.
+
 ## 0.6.0 - 2026-12-05
 
 - 웹 UI에 색상 테마 선택을 추가했습니다(사이드바 하단 `Theme`). System(기본, OS 설정 따름)·Light·Dark·Slate·Ocean·Sepia·GitHub Dark·High contrast를 고를 수 있고 선택은 브라우저 `localStorage`에 저장됩니다. 모든 테마는 WCAG AA 명암비(High contrast는 본문 7:1)를 테스트로 확인합니다.

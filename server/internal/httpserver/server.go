@@ -35,6 +35,12 @@ type Server struct {
 	authFailures  atomic.Uint64
 	rateLimited   atomic.Uint64
 	droppedFrames atomic.Uint64
+
+	rejectedConnections atomic.Uint64
+	pending             *pendingConns
+	draining            atomic.Bool
+	peersMu             sync.Mutex
+	peers               map[*wsPeer]struct{}
 }
 
 func New(cfg config.Config, h *hub.Hub, logger *slog.Logger) *Server {
@@ -48,6 +54,8 @@ func New(cfg config.Config, h *hub.Hub, logger *slog.Logger) *Server {
 		mux:       http.NewServeMux(),
 		limiter:   newAuthLimiter(defaultAuthFailureLimit, defaultAuthFailureWindow),
 		startedAt: time.Now(),
+		pending:   newPendingConns(maxPendingConns, maxPendingConnsPerIP),
+		peers:     make(map[*wsPeer]struct{}),
 	}
 	h.SetOnAgentReplace(func(sessionID string) {
 		s.logger.Warn("agent connection replaced", "sessionId", sessionID)
@@ -62,7 +70,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("/healthz", s.handleHealth)
-	s.mux.HandleFunc("/readyz", s.handleHealth)
+	s.mux.HandleFunc("/readyz", s.handleReady)
 	s.mux.HandleFunc("/api/sessions", s.handleSessions)
 	s.mux.HandleFunc("/api/browser-auth", s.handleBrowserAuth)
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
@@ -84,6 +92,14 @@ func (s *Server) routes() {
 	})
 }
 
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && s.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	s.handleHealth(w, r)
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -95,9 +111,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"clients":   s.hub.ClientCount(),
 		"uptimeSec": int64(time.Since(s.startedAt).Seconds()),
 		"metrics": map[string]uint64{
-			"authFailures":  s.authFailures.Load(),
-			"rateLimited":   s.rateLimited.Load(),
-			"droppedFrames": s.droppedFrames.Load(),
+			"authFailures":        s.authFailures.Load(),
+			"rateLimited":         s.rateLimited.Load(),
+			"droppedFrames":       s.droppedFrames.Load(),
+			"rejectedConnections": s.rejectedConnections.Load(),
 		},
 	})
 }
@@ -108,7 +125,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	ip := remoteIP(r)
+	ip := s.remoteIP(r)
 	if !s.limiter.allow(ip) {
 		s.rateLimited.Add(1)
 		s.logger.Warn("sessions api rate limited", "remoteAddr", ip)
@@ -155,8 +172,95 @@ func (s *Server) upgrader() websocket.Upgrader {
 	}
 }
 
+// admitWS runs the pre-upgrade checks. On success the caller owns release and must
+// call it when the authentication phase ends.
+func (s *Server) admitWS(w http.ResponseWriter, ip string, kind string) (release func(), ok bool) {
+	if s.draining.Load() {
+		s.rejectedConnections.Add(1)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server shutting down"})
+		return nil, false
+	}
+	if !s.limiter.allow(ip) {
+		s.rateLimited.Add(1)
+		s.logger.Warn("websocket rate limited", "kind", kind, "remoteAddr", ip)
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limited"})
+		return nil, false
+	}
+	release, res := s.pending.acquire(ip)
+	switch res {
+	case pendingGlobalFull:
+		s.rejectedConnections.Add(1)
+		s.logger.Warn("websocket pending limit reached", "kind", kind, "scope", "global", "remoteAddr", ip)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many pending connections"})
+		return nil, false
+	case pendingIPFull:
+		s.rejectedConnections.Add(1)
+		s.logger.Warn("websocket pending limit reached", "kind", kind, "scope", "ip", "remoteAddr", ip)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many pending connections"})
+		return nil, false
+	}
+	return release, true
+}
+
+func (s *Server) registerPeer(p *wsPeer) {
+	s.peersMu.Lock()
+	s.peers[p] = struct{}{}
+	s.peersMu.Unlock()
+	// BeginShutdown may have taken its snapshot before this peer was added.
+	if s.draining.Load() {
+		closePeerGoingAway(p, time.Now().Add(time.Second))
+	}
+}
+
+func (s *Server) unregisterPeer(p *wsPeer) {
+	s.peersMu.Lock()
+	delete(s.peers, p)
+	s.peersMu.Unlock()
+}
+
+// BeginShutdown marks the server as draining and closes every live WebSocket with 1001.
+func (s *Server) BeginShutdown() {
+	if !s.draining.CompareAndSwap(false, true) {
+		return
+	}
+	s.peersMu.Lock()
+	live := make([]*wsPeer, 0, len(s.peers))
+	for p := range s.peers {
+		live = append(live, p)
+	}
+	s.peersMu.Unlock()
+	s.logger.Info("draining websocket peers", "count", len(live))
+	// One shared deadline and parallel closes bound the drain to about a second,
+	// however many peers are stuck behind a slow write.
+	deadline := time.Now().Add(time.Second)
+	var wg sync.WaitGroup
+	for _, p := range live {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			closePeerGoingAway(p, deadline)
+		}()
+	}
+	wg.Wait()
+}
+
+func closePeerGoingAway(p *wsPeer, deadline time.Time) {
+	msg := websocket.FormatCloseMessage(websocket.CloseGoingAway, "server shutting down")
+	_ = p.conn.WriteControl(websocket.CloseMessage, msg, deadline)
+	_ = p.conn.Close()
+}
+
 func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
-	ip := remoteIP(r)
+	ip := s.remoteIP(r)
+	release, ok := s.admitWS(w, ip, "agent")
+	if !ok {
+		return
+	}
+	defer release()
 	up := s.upgrader()
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -164,13 +268,6 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-
-	if !s.limiter.allow(ip) {
-		s.rateLimited.Add(1)
-		s.logger.Warn("agent websocket rate limited", "remoteAddr", ip)
-		s.sendWSError(conn, "", "rate_limited", "too many authentication failures")
-		return
-	}
 
 	conn.SetReadLimit(s.cfg.MaxMessageBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.AuthTimeout))
@@ -209,6 +306,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.reset(ip)
+	release()
 	_ = conn.SetReadDeadline(time.Time{})
 
 	peer := newWSPeer(conn, s.cfg.PingInterval, agentQueueSize)
@@ -218,7 +316,9 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	peer.onDrop = func() { s.droppedFrames.Add(1) }
 	gen := s.hub.RegisterAgent(hello, peer.enqueue)
 	s.logger.Info("agent connected", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
+	s.registerPeer(peer)
 	defer func() {
+		s.unregisterPeer(peer)
 		peer.close()
 		s.hub.UnregisterAgent(hello.SessionID, gen, "connection closed")
 		s.logger.Info("agent disconnected", "sessionId", hello.SessionID)
@@ -254,7 +354,12 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
-	ip := remoteIP(r)
+	ip := s.remoteIP(r)
+	release, ok := s.admitWS(w, ip, "client")
+	if !ok {
+		return
+	}
+	defer release()
 	up := s.upgrader()
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -262,13 +367,6 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-
-	if !s.limiter.allow(ip) {
-		s.rateLimited.Add(1)
-		s.logger.Warn("client websocket rate limited", "remoteAddr", ip)
-		s.sendWSError(conn, "", "rate_limited", "too many authentication failures")
-		return
-	}
 
 	conn.SetReadLimit(s.cfg.MaxMessageBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.AuthTimeout))
@@ -303,6 +401,7 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 		defer timer.Stop()
 	}
 	s.limiter.reset(ip)
+	release()
 	_ = conn.SetReadDeadline(time.Time{})
 
 	peer := newWSPeer(conn, s.cfg.PingInterval, clientQueueSize)
@@ -314,7 +413,9 @@ func (s *Server) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	peer.closeOnOverflow = true
 	gen, welcome := s.hub.RegisterClient(hello.ClientID, peer.enqueue)
 	s.logger.Info("client connected", "clientId", hello.ClientID, "remoteAddr", ip)
+	s.registerPeer(peer)
 	defer func() {
+		s.unregisterPeer(peer)
 		peer.close()
 		s.hub.UnregisterClient(hello.ClientID, gen)
 		s.logger.Info("client disconnected", "clientId", hello.ClientID)

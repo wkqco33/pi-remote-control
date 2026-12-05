@@ -17,6 +17,7 @@ const (
 	DefaultAddr            = "127.0.0.1:8787"
 	DefaultRingBufferSize  = 512
 	DefaultMaxMessageBytes = 10 * 1024 * 1024
+	DefaultRingBufferBytes = 16 << 20
 	DefaultAuthTimeout     = 5 * time.Second
 	DefaultPingInterval    = 25 * time.Second
 	DefaultLogLevel        = "info"
@@ -29,6 +30,8 @@ type Config struct {
 	DevNoAuth       bool
 	AllowedOrigins  []string
 	RingBufferSize  int
+	RingBufferBytes int64
+	TrustedProxies  []netip.Prefix
 	MaxMessageBytes int64
 	AuthTimeout     time.Duration
 	PingInterval    time.Duration
@@ -40,6 +43,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Addr:            DefaultAddr,
 		RingBufferSize:  DefaultRingBufferSize,
+		RingBufferBytes: DefaultRingBufferBytes,
 		MaxMessageBytes: DefaultMaxMessageBytes,
 		AuthTimeout:     DefaultAuthTimeout,
 		PingInterval:    DefaultPingInterval,
@@ -65,6 +69,14 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		}
 		cfg.RingBufferSize = n
 	}
+	if v := strings.TrimSpace(getenv("PI_REMOTE_RING_BUFFER_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid PI_REMOTE_RING_BUFFER_BYTES: %w", err)
+		}
+		cfg.RingBufferBytes = n
+	}
+	trustedRaw := strings.TrimSpace(getenv("PI_REMOTE_TRUSTED_PROXIES"))
 	if v := strings.TrimSpace(getenv("PI_REMOTE_MAX_MESSAGE_BYTES")); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -90,7 +102,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		cfg.LogLevel = strings.ToLower(v)
 	}
 
-	var originsFlag string
+	var originsFlag, trustedFlag string
 	fs := flag.NewFlagSet("pi-remote-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "HTTP/WebSocket listen address")
@@ -98,6 +110,8 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	fs.BoolVar(&cfg.DevNoAuth, "dev-no-auth", cfg.DevNoAuth, "Allow unauthenticated connections on a loopback IP (development only)")
 	fs.StringVar(&originsFlag, "allowed-origins", "", "Comma-separated allowed WebSocket origins")
 	fs.IntVar(&cfg.RingBufferSize, "ring-buffer-size", cfg.RingBufferSize, "Per-session event ring buffer capacity")
+	fs.Int64Var(&cfg.RingBufferBytes, "ring-buffer-bytes", cfg.RingBufferBytes, "Per-session event ring buffer byte budget")
+	fs.StringVar(&trustedFlag, "trusted-proxies", "", "Comma-separated trusted reverse proxy CIDRs or IPs (enables X-Forwarded-For)")
 	fs.Int64Var(&cfg.MaxMessageBytes, "max-message-bytes", cfg.MaxMessageBytes, "Maximum WebSocket message size in bytes")
 	fs.DurationVar(&cfg.AuthTimeout, "auth-timeout", cfg.AuthTimeout, "Initial WebSocket authentication frame timeout")
 	fs.DurationVar(&cfg.PingInterval, "ping-interval", cfg.PingInterval, "WebSocket ping interval")
@@ -108,6 +122,16 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	}
 	if strings.TrimSpace(originsFlag) != "" {
 		cfg.AllowedOrigins = splitCSV(originsFlag)
+	}
+	if strings.TrimSpace(trustedFlag) != "" {
+		trustedRaw = trustedFlag
+	}
+	if trustedRaw != "" {
+		prefixes, err := ParseTrustedProxies(splitCSV(trustedRaw))
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.TrustedProxies = prefixes
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -136,6 +160,9 @@ func (c Config) Validate() error {
 	}
 	if c.RingBufferSize < 1 {
 		return errors.New("ring-buffer-size must be >= 1")
+	}
+	if c.RingBufferBytes < 1024 {
+		return errors.New("ring-buffer-bytes must be >= 1024")
 	}
 	if c.MaxMessageBytes < 1024 {
 		return errors.New("max-message-bytes must be >= 1024")
@@ -178,4 +205,29 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+// ParseTrustedProxies converts CIDRs or bare IPs into prefixes.
+func ParseTrustedProxies(entries []string) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(entries))
+	for _, e := range entries {
+		if p, err := netip.ParsePrefix(e); err == nil {
+			// Peers are compared unmapped, so an IPv4-mapped prefix must become IPv4.
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("invalid trusted proxy %q: IPv4-mapped prefix shorter than /96", e)
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(e)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy %q: not a CIDR or IP", e)
+		}
+		addr = addr.Unmap()
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out, nil
 }

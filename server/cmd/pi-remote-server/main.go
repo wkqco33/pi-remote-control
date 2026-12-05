@@ -38,6 +38,8 @@ func newRootCommand() *wcli.Command {
 		devNoAuth       bool
 		origins         string
 		ringBufferSize  int
+		ringBufferBytes int
+		trustedProxies  string
 		maxMessageBytes int
 		authTimeout     time.Duration
 		pingInterval    time.Duration
@@ -68,6 +70,12 @@ func newRootCommand() *wcli.Command {
 			if rootCmd.FlagsChanged("ring-buffer-size") {
 				args = append(args, "--ring-buffer-size", strconv.Itoa(ringBufferSize))
 			}
+			if rootCmd.FlagsChanged("ring-buffer-bytes") {
+				args = append(args, "--ring-buffer-bytes", strconv.Itoa(ringBufferBytes))
+			}
+			if rootCmd.FlagsChanged("trusted-proxies") {
+				args = append(args, "--trusted-proxies", trustedProxies)
+			}
 			if rootCmd.FlagsChanged("max-message-bytes") {
 				args = append(args, "--max-message-bytes", strconv.Itoa(maxMessageBytes))
 			}
@@ -95,6 +103,8 @@ func newRootCommand() *wcli.Command {
 	flags.BoolVar(&devNoAuth, "dev-no-auth", "", false, "Allow unauthenticated connections on a loopback IP (development only)")
 	flags.StringVar(&origins, "allowed-origins", "", "", "Comma-separated allowed WebSocket origins")
 	flags.IntVar(&ringBufferSize, "ring-buffer-size", "", config.DefaultRingBufferSize, "Per-session event ring buffer capacity")
+	flags.IntVar(&ringBufferBytes, "ring-buffer-bytes", "", int(config.DefaultRingBufferBytes), "Per-session event ring buffer byte budget")
+	flags.StringVar(&trustedProxies, "trusted-proxies", "", "", "Comma-separated trusted reverse proxy CIDRs or IPs (enables X-Forwarded-For)")
 	flags.IntVar(&maxMessageBytes, "max-message-bytes", "", int(config.DefaultMaxMessageBytes), "Maximum WebSocket message size in bytes")
 	flags.DurationVar(&authTimeout, "auth-timeout", "", config.DefaultAuthTimeout, "Initial WebSocket authentication frame timeout")
 	flags.DurationVar(&pingInterval, "ping-interval", "", config.DefaultPingInterval, "WebSocket ping interval")
@@ -116,7 +126,7 @@ func runServer(cfg config.Config) error {
 		Level: cfg.ParseLogLevel(),
 	}))
 
-	h := hub.New(cfg.RingBufferSize)
+	h := hub.New(cfg.RingBufferSize, cfg.RingBufferBytes)
 	srv := httpserver.New(cfg, h, logger)
 
 	httpSrv := &http.Server{
@@ -148,6 +158,7 @@ func runServer(cfg config.Config) error {
 	}
 
 	logger.Info("shutting down pi-remote-server")
+	srv.BeginShutdown()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {

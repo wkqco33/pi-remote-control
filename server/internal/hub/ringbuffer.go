@@ -7,26 +7,55 @@ import (
 	"github.com/wkqco33/pi-remote-control/server/internal/protocol"
 )
 
-// RingBuffer stores the latest N envelopes for a session with monotonically increasing seq.
+const (
+	minRingBytes = 1024
+	// envelopeOverhead approximates fixed per-envelope memory (struct, headers).
+	envelopeOverhead = 64
+)
+
+// RingBuffer stores the latest envelopes for a session with monotonically increasing seq.
+// It is a circular buffer bounded by both event count and approximate payload bytes.
 type RingBuffer struct {
-	mu      sync.Mutex
-	cap     int
-	items   []protocol.Envelope
-	nextSeq uint64
+	mu       sync.Mutex
+	items    []protocol.Envelope
+	sizes    []int64
+	head     int
+	count    int
+	bytes    int64
+	maxBytes int64
+	nextSeq  uint64
 }
 
-func NewRingBuffer(capacity int) *RingBuffer {
+func NewRingBuffer(capacity int, maxBytes int64) *RingBuffer {
 	if capacity < 1 {
 		capacity = 1
 	}
+	if maxBytes < minRingBytes {
+		maxBytes = minRingBytes
+	}
 	return &RingBuffer{
-		cap:     capacity,
-		items:   make([]protocol.Envelope, 0, capacity),
-		nextSeq: 1,
+		items:    make([]protocol.Envelope, capacity),
+		sizes:    make([]int64, capacity),
+		maxBytes: maxBytes,
+		nextSeq:  1,
 	}
 }
 
+func envelopeSize(env protocol.Envelope) int64 {
+	return int64(len(env.Payload) + len(env.Type) + len(env.SessionID) + len(env.ClientID) + envelopeOverhead)
+}
+
+// evictOldest drops the oldest event and zeroes its slot so memory can be released.
+func (rb *RingBuffer) evictOldest() {
+	rb.bytes -= rb.sizes[rb.head]
+	rb.items[rb.head] = protocol.Envelope{}
+	rb.sizes[rb.head] = 0
+	rb.head = (rb.head + 1) % len(rb.items)
+	rb.count--
+}
+
 // Push assigns the next sequence number and appends the envelope.
+// The newest event is always kept, even if it alone exceeds the byte budget.
 func (rb *RingBuffer) Push(env protocol.Envelope) protocol.Envelope {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
@@ -37,12 +66,15 @@ func (rb *RingBuffer) Push(env protocol.Envelope) protocol.Envelope {
 		env.TS = time.Now().UnixMilli()
 	}
 
-	if len(rb.items) == rb.cap {
-		copy(rb.items, rb.items[1:])
-		rb.items[len(rb.items)-1] = env
-	} else {
-		rb.items = append(rb.items, env)
+	size := envelopeSize(env)
+	for rb.count > 0 && (rb.count == len(rb.items) || rb.bytes+size > rb.maxBytes) {
+		rb.evictOldest()
 	}
+	idx := (rb.head + rb.count) % len(rb.items)
+	rb.items[idx] = env
+	rb.sizes[idx] = size
+	rb.bytes += size
+	rb.count++
 	return env
 }
 
@@ -62,18 +94,19 @@ func (rb *RingBuffer) Since(lastSeq uint64) (out []protocol.Envelope, truncated 
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 
-	if len(rb.items) == 0 {
+	if rb.count == 0 {
 		return nil, false
 	}
 
-	oldest := rb.items[0].Seq
+	oldest := rb.items[rb.head].Seq
 	if lastSeq > 0 && lastSeq+1 < oldest {
 		truncated = true
 	} else if lastSeq == 0 && oldest > 1 {
 		truncated = true
 	}
 
-	for _, item := range rb.items {
+	for i := 0; i < rb.count; i++ {
+		item := rb.items[(rb.head+i)%len(rb.items)]
 		if item.Seq > lastSeq {
 			out = append(out, item)
 		}

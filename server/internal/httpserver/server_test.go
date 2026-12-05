@@ -31,7 +31,7 @@ func TestServerHealthAuthAndRelayRoundTrip(t *testing.T) {
 		AuthTimeout:     2 * time.Second,
 		PingInterval:    10 * time.Second,
 	}
-	h := hub.New(cfg.RingBufferSize)
+	h := hub.New(cfg.RingBufferSize, 1<<20)
 	srv := New(cfg, h, testLogger())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -216,7 +216,7 @@ func TestAgentRejectsUnsupportedProtocolVersion(t *testing.T) {
 		AuthTimeout:     2 * time.Second,
 		PingInterval:    5 * time.Second,
 	}
-	srv := New(cfg, hub.New(cfg.RingBufferSize), testLogger())
+	srv := New(cfg, hub.New(cfg.RingBufferSize, 1<<20), testLogger())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

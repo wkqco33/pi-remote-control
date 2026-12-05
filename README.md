@@ -26,6 +26,14 @@ go run ./cmd/pi-remote-server
 
 기본 수신 주소는 `127.0.0.1:8787`입니다. 루프백 개발 환경에서 토큰 없이 테스트할 때만 `--dev-no-auth` 플래그를 사용하세요.
 
+서버 옵션(환경변수 / 플래그, 플래그가 우선):
+
+| 환경변수 | 플래그 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `PI_REMOTE_TRUSTED_PROXIES` | `--trusted-proxies` | 없음 | 신뢰할 리버스 프록시 CIDR/IP(쉼표 구분). 프록시에서 온 요청에 한해 `X-Forwarded-For`로 실제 클라이언트 IP를 구해 인증 실패 제한에 사용합니다. 비어 있으면 `X-Forwarded-For`를 무시합니다. 프록시 뒤에서 설정하지 않으면 모든 접속이 프록시 IP 하나로 묶여, 인증 실패 제한과 IP당 인증 대기 연결 상한(8개)을 함께 씁니다. |
+| `PI_REMOTE_RING_BUFFER_SIZE` | `--ring-buffer-size` | `512` | 세션당 이벤트 링 버퍼 개수 |
+| `PI_REMOTE_RING_BUFFER_BYTES` | `--ring-buffer-bytes` | `16777216` | 세션당 링 버퍼 바이트 예산(1024 이상). 초과하면 오래된 이벤트부터 버립니다. |
+
 #### Docker Compose로 실행
 
 ```bash

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,5 +103,80 @@ func TestParseLogLevel(t *testing.T) {
 	}
 	if cfg.ParseLogLevel().String() != "DEBUG" {
 		t.Fatalf("expected DEBUG level, got %s", cfg.ParseLogLevel())
+	}
+}
+
+func envMap(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestTrustedProxiesParsing(t *testing.T) {
+	cfg, err := Load(nil, envMap(map[string]string{
+		"PI_REMOTE_DEV_NO_AUTH":     "1",
+		"PI_REMOTE_TRUSTED_PROXIES": "10.0.0.0/8, 192.0.2.1,::1",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"10.0.0.0/8", "192.0.2.1/32", "::1/128"}
+	if len(cfg.TrustedProxies) != len(want) {
+		t.Fatalf("got %v", cfg.TrustedProxies)
+	}
+	for i, w := range want {
+		if cfg.TrustedProxies[i].String() != w {
+			t.Errorf("entry %d: want %s got %s", i, w, cfg.TrustedProxies[i])
+		}
+	}
+
+	// Flag overrides env.
+	cfg, err = Load([]string{"--trusted-proxies", "172.16.0.0/12"}, envMap(map[string]string{
+		"PI_REMOTE_DEV_NO_AUTH":     "1",
+		"PI_REMOTE_TRUSTED_PROXIES": "10.0.0.0/8",
+	}))
+	if err != nil || len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "172.16.0.0/12" {
+		t.Fatalf("flag override failed: %v %v", cfg.TrustedProxies, err)
+	}
+
+	// Default is empty.
+	cfg, err = Load([]string{"--dev-no-auth"}, envMap(nil))
+	if err != nil || len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("expected empty default, got %v %v", cfg.TrustedProxies, err)
+	}
+}
+
+func TestTrustedProxiesInvalid(t *testing.T) {
+	_, err := Load([]string{"--dev-no-auth", "--trusted-proxies", "10.0.0.0/8,nonsense"}, envMap(nil))
+	if err == nil || !strings.Contains(err.Error(), "nonsense") {
+		t.Fatalf("expected error naming entry, got %v", err)
+	}
+}
+
+func TestTrustedProxiesIPv4Mapped(t *testing.T) {
+	got, err := ParseTrustedProxies([]string{"::ffff:10.0.0.0/104"})
+	if err != nil || len(got) != 1 || got[0].String() != "10.0.0.0/8" {
+		t.Fatalf("mapped prefix: %v %v", got, err)
+	}
+	if _, err := ParseTrustedProxies([]string{"::ffff:0.0.0.0/80"}); err == nil {
+		t.Fatal("expected error for a mapped prefix shorter than /96")
+	}
+}
+
+func TestRingBufferBytes(t *testing.T) {
+	cfg, err := Load([]string{"--dev-no-auth"}, envMap(nil))
+	if err != nil || cfg.RingBufferBytes != DefaultRingBufferBytes {
+		t.Fatalf("default: %d %v", cfg.RingBufferBytes, err)
+	}
+	cfg, err = Load([]string{"--dev-no-auth"}, envMap(map[string]string{"PI_REMOTE_RING_BUFFER_BYTES": "2048"}))
+	if err != nil || cfg.RingBufferBytes != 2048 {
+		t.Fatalf("env: %d %v", cfg.RingBufferBytes, err)
+	}
+	cfg, err = Load([]string{"--dev-no-auth", "--ring-buffer-bytes", "4096"}, envMap(map[string]string{"PI_REMOTE_RING_BUFFER_BYTES": "2048"}))
+	if err != nil || cfg.RingBufferBytes != 4096 {
+		t.Fatalf("flag: %d %v", cfg.RingBufferBytes, err)
+	}
+	for _, bad := range []string{"abc", "100"} {
+		if _, err := Load([]string{"--dev-no-auth"}, envMap(map[string]string{"PI_REMOTE_RING_BUFFER_BYTES": bad})); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
 	}
 }

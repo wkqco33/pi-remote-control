@@ -28,7 +28,7 @@ func (f *fakePeer) list() []protocol.Envelope {
 }
 
 func TestHubRoutingAndReplay(t *testing.T) {
-	h := New(16)
+	h := New(16, 1<<20)
 	agentPeer := &fakePeer{}
 	clientPeer := &fakePeer{}
 
@@ -108,7 +108,7 @@ func TestHubRoutingAndReplay(t *testing.T) {
 }
 
 func TestHubResumeAndPrivatePairing(t *testing.T) {
-	h := New(2)
+	h := New(2, 1<<20)
 	agent := &fakePeer{}
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", RequirePairing: true}, agent.send)
 	resuming, other := &fakePeer{}, &fakePeer{}
@@ -177,7 +177,7 @@ func expectHistoryRequest(t *testing.T, agent *fakePeer, target string) protocol
 }
 
 func TestSessionStatePropagatesAutoApprove(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	off, on := false, true
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", AutoApprove: &off, ExtensionVersion: "1.2.3"}, func(protocol.Envelope) bool { return true })
 	if got := h.ListSessions()[0].ExtensionVersion; got != "1.2.3" {
@@ -198,7 +198,7 @@ func TestSessionStatePropagatesAutoApprove(t *testing.T) {
 }
 
 func TestSessionStatePropagatesModelRef(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", Model: "small", ModelRef: "acme/small"}, func(protocol.Envelope) bool { return true })
 	if got := h.ListSessions()[0].ModelRef; got != "acme/small" {
 		t.Fatalf("expected modelRef from hello, got %q", got)
@@ -214,7 +214,7 @@ func TestSessionStatePropagatesModelRef(t *testing.T) {
 }
 
 func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return true })
 	received := map[string]int{}
 	for _, id := range []string{"a", "b"} {
@@ -243,7 +243,7 @@ func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
 }
 
 func TestHandleClientCommandReportsAgentBusyWhenSendFails(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return false })
 
 	var clientErrs []protocol.ErrorPayload
@@ -268,7 +268,7 @@ func TestHandleClientCommandReportsAgentBusyWhenSendFails(t *testing.T) {
 }
 
 func TestSessionReplacedReachesEveryClientWithoutSubscribing(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	noop := func(protocol.Envelope) bool { return true }
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "old"}, noop)
 	a, b := &fakePeer{}, &fakePeer{}
@@ -298,7 +298,7 @@ func TestSessionReplacedReachesEveryClientWithoutSubscribing(t *testing.T) {
 }
 
 func TestSessionReplacedSkippedWithoutRealPredecessor(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	peer := &fakePeer{}
 	h.RegisterClient("a", peer.send)
 	noop := func(protocol.Envelope) bool { return true }
@@ -312,7 +312,7 @@ func TestSessionReplacedSkippedWithoutRealPredecessor(t *testing.T) {
 }
 
 func TestStateEventUpdatesThinkingLevelAndContextUsage(t *testing.T) {
-	h := New(8)
+	h := New(8, 1<<20)
 	noop := func(protocol.Envelope) bool { return true }
 	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", ThinkingLevel: "low"}, noop)
 	if got := h.ListSessions()[0]; got.ThinkingLevel != "low" || got.ContextUsage != nil {
