@@ -8,7 +8,7 @@ import type { CommandInfo } from "../core/commands.js";
 import { formatError, type DiagnosticLogger } from "../core/logger.js";
 import { createChallenge, formatChallengeCode, verifyChallenge, type PendingChallenge } from "../core/pairing.js";
 import type { DeliverMode, HistoryItem, PromptImage, ServerInboundMessage, WireEnvelope } from "../core/protocol.js";
-import { redactSecrets } from "../core/redact.js";
+import { redactBashCommand, redactSecrets } from "../core/redact.js";
 import type { ApprovalReason } from "../core/tool-policy.js";
 import type { ConnectionStatus, StatusSnapshot } from "../core/status.js";
 import type { BuiltinHost } from "./command-handler.js";
@@ -328,12 +328,13 @@ export class RemoteBridge {
 		});
 	}
 
-	emitToolStart(toolCallId: string, toolName: string): void {
+	emitToolStart(toolCallId: string, toolName: string, args?: unknown): void {
+		const command = redactBashCommand(toolName, args);
 		this.send({
 			type: "tool.start",
 			sessionId: this.host.sessionId,
 			ts: this.host.now(),
-			payload: { toolCallId, toolName },
+			payload: { toolCallId, toolName, ...(command === undefined ? {} : { command }) },
 		});
 	}
 

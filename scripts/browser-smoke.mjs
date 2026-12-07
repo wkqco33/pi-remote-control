@@ -71,13 +71,13 @@ async function startRelay() {
 async function fakeAgent(port, { sessionId, sessionName, previousSessionId, modelRef = "acme/small" }) {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/agent`);
 	cleanups.push(() => ws.close());
-	const agent = { ws, prompts: [], model: modelRef };
+	const agent = { ws, prompts: [], model: modelRef, history: [{ role: "assistant", text: `hello from ${sessionId}` }] };
 	const send = (type, payload, clientId) => ws.send(JSON.stringify({ type, sessionId, ...(clientId && { clientId }), payload }));
 	agent.send = send;
 	ws.addEventListener("message", (ev) => {
 		const env = JSON.parse(String(ev.data));
 		if (env.type === "history.request") {
-			send("history.snapshot", { items: [{ role: "assistant", text: `hello from ${sessionId}` }] }, env.clientId);
+			send("history.snapshot", { items: agent.history }, env.clientId);
 		} else if (env.type === "commands.request") {
 			send(
 				"commands.snapshot",
@@ -363,6 +363,25 @@ async function run() {
 	);
 	step("UI followed to smoke-two and shows the new-session notice");
 
+	const toolCallId = "smoke-bash";
+	const command = "printf '<tag>\\n'\n  git status --short";
+	const showBashCommand = async () => {
+		const selector = `[data-tool-call-id="${toolCallId}"] .tool-command`;
+		await waitFor("Bash command starts collapsed", async () =>
+			(await q(selector, "!e.closest('details').open && !e.checkVisibility() && e.children.length === 0 && e.textContent")) === command,
+		);
+		await q(".tool-group > summary", "e.click()");
+		await waitFor("expanded Bash command preserves text and status", async () =>
+			(await q(selector, "e.checkVisibility() && e.textContent")) === command &&
+			(await q(".tool-card-status", "e.textContent")) === "Done · 12 ms",
+		);
+	};
+	agent2.send("tool.start", { toolCallId, toolName: "bash", command });
+	agent2.send("tool.end", { toolCallId, toolName: "bash", isError: false, durationMs: 12 });
+	await showBashCommand();
+	step("live Bash command starts collapsed and expands");
+	agent2.history.push({ role: "tool", text: "bash", toolCallId, command, status: "done", durationMs: 12 });
+
 	// Theme: choose GitHub Dark, check the tokens apply, then survive a reload.
 	const themeState = `({n: document.getElementById('theme-select').options.length, value: document.getElementById('theme-select').value, theme: document.documentElement.dataset.theme, canvas: getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()})`;
 	const initialTheme = await ev(themeState);
@@ -377,6 +396,8 @@ async function run() {
 		const s = await ev(themeState);
 		return s.theme === "github-dark" && s.value === "github-dark";
 	});
+	await showBashCommand();
+	step("Bash commands expand during live updates and after session history reload");
 	await ev(`(() => { const s = document.getElementById('theme-select'); s.value = 'system'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
 	step("theme select applies GitHub Dark, persists across reload, and returns to system");
 

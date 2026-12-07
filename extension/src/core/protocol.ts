@@ -25,6 +25,7 @@ export type HistoryItem =
 			readonly text: string;
 			readonly toolCallId: string;
 			readonly status: HistoryToolStatus;
+			readonly command?: string;
 			readonly durationMs?: number;
 			readonly ts?: number;
 	  };

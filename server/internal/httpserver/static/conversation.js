@@ -98,12 +98,21 @@
     card.dataset.toolCallId = payload.toolCallId || "";
     card.dataset.toolName = payload.toolName || "Tool";
     card.dataset.state = "running";
+    const header = document.createElement("div");
+    header.className = "tool-card-header";
     const name = document.createElement("span");
     name.textContent = card.dataset.toolName;
     const status = document.createElement("span");
-    status.className = "muted";
+    status.className = "tool-card-status muted";
     status.textContent = "Running…";
-    card.append(name, status);
+    header.append(name, status);
+    card.appendChild(header);
+    if (payload.toolName === "bash" && typeof payload.command === "string" && payload.command) {
+      const command = document.createElement("pre");
+      command.className = "tool-command";
+      command.textContent = payload.command;
+      card.appendChild(command);
+    }
     group.appendChild(card);
     summarizeToolGroup(group);
   }
@@ -117,20 +126,20 @@
       return;
     }
     card.dataset.state = payload.isError ? "failed" : "done";
-    card.lastElementChild.textContent = status + duration;
+    card.querySelector(".tool-card-status").textContent = status + duration;
     if (payload.isError) card.parentElement.open = true;
     summarizeToolGroup(card.parentElement);
   }
 
   function restoreTool(view, item) {
-    const call = { toolCallId: item.toolCallId, toolName: item.text };
+    const call = { toolCallId: item.toolCallId, toolName: item.text, command: item.command };
     startTool(view, call);
     if (item.status === "done" || item.status === "failed") {
       endTool(view, { ...call, isError: item.status === "failed", durationMs: item.durationMs });
     } else if (item.status === "interrupted") {
       const card = findToolCard(view, item.toolCallId);
       card.dataset.state = "interrupted";
-      card.lastElementChild.textContent = "Interrupted";
+      card.querySelector(".tool-card-status").textContent = "Interrupted";
       summarizeToolGroup(card.parentElement);
     }
   }

@@ -1,16 +1,17 @@
 /**
  * Pure history snapshot extraction from pi session entries.
- * Applies secret redaction and size bounds. Tool arguments and results are never included.
+ * Applies secret redaction and size bounds to messages and Bash commands.
  */
 
 import type { HistoryItem, HistoryToolStatus } from "./protocol.js";
-import { redactSecrets } from "./redact.js";
+import { redactBashCommand, redactSecrets } from "./redact.js";
 
 export interface RawMessageContentPart {
 	readonly type?: string;
 	readonly text?: string;
 	readonly id?: string;
 	readonly name?: string;
+	readonly arguments?: unknown;
 }
 
 export interface RawSessionEntry {
@@ -88,6 +89,8 @@ export function buildHistorySnapshot(entries: readonly RawSessionEntry[], option
 		for (const part of contentParts(content)) {
 			if (part.type !== "toolCall" || !part.id || !part.name) continue;
 			const item: MutableToolItem = { role: "tool", text: part.name, toolCallId: part.id, status: "running", ...ts };
+			const command = redactBashCommand(part.name, part.arguments);
+			if (command !== undefined) item.command = command;
 			items.push(item);
 			unresolved.set(part.id, item);
 		}

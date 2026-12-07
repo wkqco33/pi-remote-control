@@ -405,7 +405,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 		sessionCtx = ctx;
 		toolStartTimes.set(event.toolCallId, Date.now());
 		bridge?.emitSessionState(event.toolName);
-		bridge?.emitToolStart(event.toolCallId, event.toolName);
+		bridge?.emitToolStart(event.toolCallId, event.toolName, event.args);
 	});
 
 	pi.on("tool_execution_end", async (event, ctx) => {

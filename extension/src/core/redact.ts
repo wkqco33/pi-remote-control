@@ -55,3 +55,12 @@ export function redactSecrets(input: string, rules: readonly RedactionRule[] = D
 	}
 	return text;
 }
+
+const MAX_BASH_COMMAND_CHARS = 4000;
+
+export function redactBashCommand(toolName: string, args: unknown): string | undefined {
+	if (toolName !== "bash" || typeof args !== "object" || args === null || !("command" in args)) return undefined;
+	if (typeof args.command !== "string" || !args.command.trim()) return undefined;
+	const command = redactSecrets(args.command);
+	return command.length > MAX_BASH_COMMAND_CHARS ? `${command.slice(0, MAX_BASH_COMMAND_CHARS - 1)}…` : command;
+}

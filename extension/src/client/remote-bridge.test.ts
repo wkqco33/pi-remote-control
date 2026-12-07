@@ -247,6 +247,20 @@ describe("RemoteBridge", () => {
 		}
 	});
 
+	it("sends only a redacted, bounded Bash command with tool.start", () => {
+		const { bridge, sent } = makeHarness(false);
+		const args = { command: "API_TOKEN=dummy-value printf 'hello'\n" + "x".repeat(4000), timeout: 30 };
+		bridge.emitToolStart("bash-1", "bash", args);
+		bridge.emitToolStart("read-1", "read", args);
+		bridge.emitToolStart("bash-2", "bash", { command: 42 });
+		const prefix = "API_TOKEN=[redacted] printf 'hello'\n";
+		expect(sent.map((event) => event.payload)).toEqual([
+			{ toolCallId: "bash-1", toolName: "bash", command: prefix + "x".repeat(3999 - prefix.length) + "…" },
+			{ toolCallId: "read-1", toolName: "read" },
+			{ toolCallId: "bash-2", toolName: "bash" },
+		]);
+	});
+
 	it("handles web tool approval and resolves false on disconnect", async () => {
 		const { bridge, sent } = makeHarness(false);
 		const promise = bridge.requestWebApproval("tc-1", "bash");

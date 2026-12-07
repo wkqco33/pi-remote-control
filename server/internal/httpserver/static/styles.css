@@ -523,7 +523,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   overflow-wrap: anywhere;
 }
 .thinking-box { margin-bottom: var(--s3); white-space: pre-wrap; }
-.tool-card { display: flex; justify-content: space-between; gap: var(--s3); font-family: var(--font-mono); }
+.tool-card { font-family: var(--font-mono); }
+.tool-card-header { display: flex; justify-content: space-between; gap: var(--s3); }
+.tool-command {
+  margin: var(--s2) 0 0;
+  color: var(--text);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tool-group { color: var(--muted); font-size: 0.8125rem; }
 .tool-group > summary {
   padding: var(--s2) var(--s3);

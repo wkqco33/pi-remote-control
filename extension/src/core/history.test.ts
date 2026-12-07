@@ -18,13 +18,13 @@ describe("buildHistorySnapshot", () => {
 });
 
 describe("buildHistorySnapshot tool calls", () => {
-	const call = (id: string, text = "") => ({
+	const call = (id: string, text = "", name = "bash") => ({
 		type: "message",
 		message: {
 			role: "assistant",
 			content: [
 				...(text ? [{ type: "text", text }] : []),
-				{ type: "toolCall", id, name: "bash", arguments: { command: "echo secret-command" } },
+				{ type: "toolCall", id, name, arguments: { command: "API_TOKEN=dummy-value task check\n git status", timeout: 30 } },
 			],
 		},
 	});
@@ -34,15 +34,18 @@ describe("buildHistorySnapshot tool calls", () => {
 	});
 	const user = (content: string) => ({ type: "message", message: { role: "user", content } });
 
-	it("restores call states in order without arguments or output", () => {
+	it("restores call states and redacted Bash commands without other arguments or output", () => {
 		const entries = [user("go"), call("a", "first"), result("a"), call("b"), result("b", true), call("c"), user("next"), call("d")];
 		const out = buildHistorySnapshot(entries, { busy: true });
 		expect(out.map((item) => (item.role === "tool" ? `${item.toolCallId}:${item.status}` : item.text))).toEqual([
 			"go", "first", "a:done", "b:failed", "c:interrupted", "next", "d:running",
 		]);
-		expect(out[2]).toMatchObject({ role: "tool", text: "bash", durationMs: 12 });
-		expect(JSON.stringify(out)).not.toContain("secret");
+		expect(out[2]).toMatchObject({
+			role: "tool", text: "bash", durationMs: 12, command: "API_TOKEN=[redacted] task check\n git status",
+		});
+		expect(JSON.stringify(out)).not.toMatch(/dummy-value|timeout|secret output/);
 		expect(buildHistorySnapshot(entries).at(-1)).toMatchObject({ status: "interrupted" });
+		expect(buildHistorySnapshot([call("e", "", "read")]).at(-1)).not.toHaveProperty("command");
 	});
 
 	it("bounds messages and tool calls separately", () => {
