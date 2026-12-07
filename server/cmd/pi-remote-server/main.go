@@ -51,7 +51,7 @@ func newRootCommand() *wcli.Command {
 	rootCmd = &wcli.Command{
 		Use:           "pi-remote-server",
 		Short:         "Web/WebSocket relay server for pi-remote-control",
-		Version:       "0.9.0",
+		Version:       "0.10.0",
 		SilenceErrors: true,
 		Run: func(ctx *wcli.Context) error {
 			// Build effective args so env vars and explicit CLI flags share one validated path.

@@ -3,7 +3,7 @@
  */
 
 export type RemoteToolPolicy = "unrestricted" | "read-only" | "no-tools";
-export type RemoteToolApproval = "off" | "local" | "web";
+export type RemoteToolApproval = "off" | "local" | "web" | "both";
 
 export const READ_ONLY_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 

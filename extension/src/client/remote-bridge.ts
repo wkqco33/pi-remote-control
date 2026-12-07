@@ -58,9 +58,16 @@ export interface ApprovalOutcome {
 	readonly reason: ApprovalReason;
 }
 
-interface PendingApproval {
+interface ApprovalDetails {
 	readonly toolCallId: string;
 	readonly toolName: string;
+	readonly command?: string;
+	readonly shared?: true;
+}
+
+interface PendingApproval {
+	readonly details: ApprovalDetails;
+	readonly terminal?: AbortController;
 	readonly expiresAt: number;
 	readonly resolve: (outcome: ApprovalOutcome) => void;
 	readonly timer: ReturnType<typeof setTimeout>;
@@ -230,6 +237,7 @@ export class RemoteBridge {
 				return;
 			case "turn.abort":
 				if (!this.ensureTrusted(msg.clientId)) return;
+				this.rejectAllApprovals();
 				this.host.abort();
 				return;
 			case "digest.request":
@@ -363,7 +371,11 @@ export class RemoteBridge {
 		}
 	}
 
-	requestWebApproval(toolCallId: string, toolName: string): Promise<ApprovalOutcome> {
+	requestWebApproval(
+		toolCallId: string,
+		toolName: string,
+		options: { args?: unknown; confirmInTerminal?: (signal: AbortSignal) => Promise<boolean> } = {},
+	): Promise<ApprovalOutcome> {
 		const requestId = `apr_${this.host.now()}_${++this.approvalCounter}`;
 		if (this.autoApproveEnabled) {
 			const outcome: ApprovalOutcome = { approved: true, reason: "auto" };
@@ -371,31 +383,48 @@ export class RemoteBridge {
 			return Promise.resolve(outcome);
 		}
 		const timeoutMs = this.config.approvalTimeoutMs;
-		const sent = this.sendApprovalRequest(requestId, toolCallId, toolName, timeoutMs);
-		if (!sent) {
-			return Promise.resolve({ approved: false, reason: "cancelled" });
-		}
+		const command = redactBashCommand(toolName, options.args);
+		const terminal = options.confirmInTerminal && new AbortController();
+		const details: ApprovalDetails = {
+			toolCallId, toolName,
+			...(command === undefined ? {} : { command }),
+			...(terminal ? { shared: true } : {}),
+		};
 		return new Promise<ApprovalOutcome>((resolve) => {
 			const timer = setTimeout(() => {
 				this.settleApproval(requestId, { approved: false, reason: "timeout" });
 			}, timeoutMs);
 			if (typeof timer === "object" && "unref" in timer) timer.unref();
 			this.pendingApprovals.set(requestId, {
-				toolCallId,
-				toolName,
+				details,
+				terminal,
 				expiresAt: this.host.now() + timeoutMs,
 				resolve,
 				timer,
 			});
+			if (!this.sendApprovalRequest(requestId, details, timeoutMs)) {
+				this.settleApproval(requestId, { approved: false, reason: "cancelled" });
+				return;
+			}
+			const confirm = options.confirmInTerminal;
+			if (terminal && confirm) {
+				void Promise.resolve().then(async () => {
+					if (terminal.signal.aborted) return;
+					const approved = await confirm(terminal.signal);
+					this.settleApproval(requestId, { approved, reason: "user" });
+				}).catch((error: unknown) => {
+					this.logger?.warn("terminal approval dialog failed", formatError(error));
+				});
+			}
 		});
 	}
 
-	private sendApprovalRequest(requestId: string, toolCallId: string, toolName: string, timeoutMs: number): boolean {
+	private sendApprovalRequest(requestId: string, details: ApprovalDetails, timeoutMs: number): boolean {
 		return this.send({
 			type: "approval.request",
 			sessionId: this.host.sessionId,
 			ts: this.host.now(),
-			payload: { requestId, toolCallId, toolName, timeoutMs },
+			payload: { requestId, ...details, timeoutMs },
 		});
 	}
 
@@ -403,7 +432,7 @@ export class RemoteBridge {
 	private resendPendingApprovals(): void {
 		for (const [requestId, entry] of this.pendingApprovals) {
 			const remainingMs = entry.expiresAt - this.host.now();
-			if (remainingMs > 0) this.sendApprovalRequest(requestId, entry.toolCallId, entry.toolName, remainingMs);
+			if (remainingMs > 0) this.sendApprovalRequest(requestId, entry.details, remainingMs);
 		}
 	}
 
@@ -496,6 +525,7 @@ export class RemoteBridge {
 		if (!entry) return;
 		clearTimeout(entry.timer);
 		this.pendingApprovals.delete(requestId);
+		entry.terminal?.abort();
 		this.emitApprovalResolved(requestId, outcome);
 		entry.resolve(outcome);
 	}

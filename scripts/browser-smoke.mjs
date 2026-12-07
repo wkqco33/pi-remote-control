@@ -67,11 +67,11 @@ async function startRelay() {
 	return { port, base };
 }
 
-// Fake pi agent speaking the wire protocol. Records every prompt.send text.
+// Fake pi agent speaking the wire protocol. Records prompts and approval responses.
 async function fakeAgent(port, { sessionId, sessionName, previousSessionId, modelRef = "acme/small" }) {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/agent`);
 	cleanups.push(() => ws.close());
-	const agent = { ws, prompts: [], model: modelRef, history: [{ role: "assistant", text: `hello from ${sessionId}` }] };
+	const agent = { ws, prompts: [], approvals: [], model: modelRef, history: [{ role: "assistant", text: `hello from ${sessionId}` }] };
 	const send = (type, payload, clientId) => ws.send(JSON.stringify({ type, sessionId, ...(clientId && { clientId }), payload }));
 	agent.send = send;
 	ws.addEventListener("message", (ev) => {
@@ -93,6 +93,8 @@ async function fakeAgent(port, { sessionId, sessionName, previousSessionId, mode
 			);
 		} else if (env.type === "prompt.send") {
 			agent.prompts.push(env.payload.text);
+		} else if (env.type === "approval.response") {
+			agent.approvals.push(env.payload);
 		}
 	});
 	await new Promise((resolve, reject) => {
@@ -365,6 +367,25 @@ async function run() {
 
 	const toolCallId = "smoke-bash";
 	const command = "printf '<tag>\\n'\n  git status --short";
+	const requestId = "smoke-approval";
+	agent2.send("approval.request", { requestId, toolCallId, toolName: "bash", command, shared: true, timeoutMs: 60000 });
+	await waitFor("shared approval displays plain command text and terminal option", async () =>
+		(await q("#approval-command", "e.checkVisibility() && !e.children.length && e.textContent")) === command &&
+		(await q("#approval-shared", "e.checkVisibility() && e.textContent.includes('pi terminal')")),
+	);
+	await q("#btn-approve-tool", "e.click()");
+	await waitFor("agent receives shared approval from browser", () =>
+		agent2.approvals.some((approval) => approval.requestId === requestId && approval.approved === true),
+	);
+	await waitFor("approval banner closes after browser response", () => q("#approval-banner", "!e.checkVisibility()"));
+
+	const terminalRequestId = "smoke-terminal-approval";
+	agent2.send("approval.request", { requestId: terminalRequestId, toolCallId, toolName: "bash", shared: true, timeoutMs: 60000 });
+	await waitFor("second shared approval", () => q("#approval-banner", "e.checkVisibility()"));
+	agent2.send("approval.resolved", { requestId: terminalRequestId, approved: true, reason: "user" });
+	await waitFor("approval banner closes after terminal response", () => q("#approval-banner", "!e.checkVisibility()"));
+	step("shared approvals display their command and can resolve through either channel");
+
 	const showBashCommand = async () => {
 		const selector = `[data-tool-call-id="${toolCallId}"] .tool-command`;
 		await waitFor("Bash command starts collapsed", async () =>

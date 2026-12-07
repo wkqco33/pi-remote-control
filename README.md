@@ -76,7 +76,7 @@ pi install git:github.com/wkqco33/pi-remote-control
 | --- | --- |
 | `requirePairing` | `true`로 켜기 |
 | `remoteToolPolicy` | 같거나 더 엄격한 값 (`unrestricted` < `read-only` < `no-tools`) |
-| `remoteToolApproval` | 같거나 더 엄격한 값 (`off` < `web` < `local`) |
+| `remoteToolApproval` | 같거나 더 엄격한 값 (`off` < `both` < `web` < `local`). `both`를 켜려면 사용자 설정에서 지정 |
 | `approvalTimeoutMs`, `pairingTtlMs` | 같거나 더 짧은 값 |
 
 `serverUrl`, `tokenEnv`, `tokenFile` 등 나머지 값은 프로젝트 설정에서 무시하고 경고합니다. `PI_REMOTE_CONFIG`를 지정하면 그 파일만 읽으며 모든 값을 적용합니다.
@@ -98,8 +98,8 @@ pi install git:github.com/wkqco33/pi-remote-control
 | `tokenFile` | 없음 | 환경변수가 없을 때 읽을 토큰 파일 경로 (평문 또는 `{"token":"..."}` JSON, `0600` 권장, `PI_REMOTE_SERVER_TOKEN_FILE`로 덮어쓰기 가능) |
 | `requirePairing` | `false` | `true`이면 웹 클라이언트별 6자리 터미널 페어링 필요 |
 | `remoteToolPolicy` | `unrestricted` | 원격 턴 도구 제한 (`unrestricted` \| `read-only` \| `no-tools`) |
-| `remoteToolApproval` | `off` | 원격 턴 비읽기전용 도구 승인 (`off` \| `local` \| `web`) |
-| `approvalTimeoutMs` | `60000` | 웹/로컬 도구 승인 대기 제한 시간 (ms) |
+| `remoteToolApproval` | `off` | 원격 턴 비읽기전용 도구 승인. `local`은 터미널, `web`은 웹, `both`는 웹과 터미널에서 응답 |
+| `approvalTimeoutMs` | `60000` | `web`, `both` 도구 승인 대기 제한 시간 (ms) |
 | `remoteUpdate` | `off` | 웹의 `/update`, `/reload` 허용 (`off` \| `self` \| `all`). 프로젝트 설정에서는 지정 불가 |
 
 ### 3. 웹에서 세션 작업하기
@@ -108,7 +108,9 @@ pi install git:github.com/wkqco33/pi-remote-control
 
 기본 설정에서는 릴레이에 토큰으로 인증한 모든 클라이언트가 세션을 제어할 수 있습니다. 터미널 코드도 요구하려면 `~/.pi/agent/remote-control.json`(신뢰한 프로젝트는 `<project>/.pi/remote-control.json`도 가능)에 `"requirePairing": true`를 지정하고 `pi` 세션을 다시 시작한 뒤, 로컬 터미널에 표시된 코드를 웹에 입력하세요. 기존 설정에서 `true`를 지정했다면 페어링이 계속 적용됩니다. 로그인은 브라우저 프로필에서 공유되며, 페어링은 현재 로그인 쿠키와 탭, 실행 중인 `pi` 세션 단위로 유지됩니다. 페어링을 사용하는 배포는 릴레이와 `pi` 확장을 함께 업데이트하세요.
 
-`remoteToolApproval: "web"`에서 `Auto-approve`를 켜면 승인 모드가 `pi` 확장에 저장됩니다. 브라우저를 최소화하거나 닫아도 작업이 계속되고, 다시 접속하거나 다른 탭에서 열어도 같은 상태가 보입니다. 모드는 `/remote auto off`, `/remote disconnect`, `pi` 세션 종료로 해제됩니다. 켜져 있는 동안에는 `remoteToolPolicy`가 차단하지 않는 원격 도구가 확인 없이 실행되므로 주의하세요. 이 기능은 릴레이 서버와 `pi` 확장을 함께 업데이트해야 동작하며, 이전 확장에서는 브라우저가 열려 있을 때만 자동 승인합니다.
+사용자 설정에 `"remoteToolApproval": "both"`를 지정하면 원격 턴의 도구 승인 요청이 웹과 `pi` 터미널에 함께 표시됩니다. 먼저 선택한 승인이나 거절이 적용되고 양쪽 요청이 닫힙니다. 웹 런처로 시작한 세션에서는 웹에서 응답할 수 있습니다.
+
+`remoteToolApproval`이 `web` 또는 `both`일 때 `Auto-approve`를 켜면, 브라우저를 닫아도 `pi` 확장이 `remoteToolPolicy`가 허용하는 원격 도구를 자동 승인합니다. 모드는 `/remote auto off`, `/remote disconnect`, `pi` 세션 종료로 해제됩니다.
 
 승인이 필요한데 탭이 가려져 있으면 탭 제목에 대기 건수를 표시합니다. 승인 배너의 `Enable alerts`를 누르면 브라우저 알림도 받습니다. 알림은 HTTPS나 `localhost`에서 동작하며, 해당 탭에서 열어 본 세션에만 적용됩니다.
 

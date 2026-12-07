@@ -32,7 +32,7 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - `stream.end`: `{ text }`
 - `tool.start`: `{ toolCallId, toolName, command? }`. Bash 명령문에는 `history.snapshot`과 같은 마스킹과 길이 제한을 적용합니다.
 - `tool.end`: `{ toolCallId, toolName, isError, durationMs }`
-- `approval.request`: `{ requestId, toolCallId, toolName, timeoutMs }`. 대기 중인 요청은 `history.request`를 받을 때 남은 시간과 함께 같은 `requestId`로 다시 보냅니다.
+- `approval.request`: `{ requestId, toolCallId, toolName, timeoutMs, command?, shared? }`. `command`에는 `tool.start`와 같은 마스킹과 길이 제한을 적용합니다. `shared: true`는 같은 요청에 터미널에서도 응답할 수 있음을 뜻합니다. 대기 중인 요청은 `history.request`를 받을 때 남은 시간과 함께 같은 `requestId`로 다시 보냅니다.
 - `approval.resolved`: `{ requestId, approved, reason: "user"|"auto"|"timeout"|"cancelled" }`
 - `digest.snapshot`: `{ markdown }`
 - `commands.snapshot`: `{ commands: [{ name, description?, source: "builtin"|"prompt"|"skill" }], models: ["provider/id"], thinkingLevels }`. 최상위 `clientId`로 지정된 구독자에게만 전달하며 리플레이 버퍼에 저장하지 않습니다.

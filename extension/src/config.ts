@@ -72,7 +72,10 @@ export function parseRemoteConfig(raw: unknown): ParsedConfigResult {
 	if (obj.remoteToolPolicy === "unrestricted" || obj.remoteToolPolicy === "read-only" || obj.remoteToolPolicy === "no-tools") {
 		out.remoteToolPolicy = obj.remoteToolPolicy;
 	}
-	if (obj.remoteToolApproval === "off" || obj.remoteToolApproval === "local" || obj.remoteToolApproval === "web") {
+	if (
+		obj.remoteToolApproval === "off" || obj.remoteToolApproval === "local" ||
+		obj.remoteToolApproval === "web" || obj.remoteToolApproval === "both"
+	) {
 		out.remoteToolApproval = obj.remoteToolApproval;
 	}
 	if (obj.remoteUpdate === "off" || obj.remoteUpdate === "self" || obj.remoteUpdate === "all") {
@@ -105,8 +108,7 @@ export function resolveRemoteConfig(
 }
 
 const POLICY_STRICTNESS: Record<RemoteToolPolicy, number> = { unrestricted: 0, "read-only": 1, "no-tools": 2 };
-// "local" needs someone at the terminal, so it is stricter than "web".
-const APPROVAL_STRICTNESS: Record<RemoteToolApproval, number> = { off: 0, web: 1, local: 2 };
+const APPROVAL_STRICTNESS: Record<RemoteToolApproval, number> = { off: 0, both: 1, web: 2, local: 3 };
 
 type ProjectRule<Key extends keyof RemoteControlConfig> = (
 	value: RemoteControlConfig[Key],
@@ -117,7 +119,8 @@ type ProjectRule<Key extends keyof RemoteControlConfig> = (
 const PROJECT_RULES: { readonly [Key in keyof RemoteControlConfig]?: ProjectRule<Key> } = {
 	requirePairing: (value, current) => value || !current,
 	remoteToolPolicy: (value, current) => POLICY_STRICTNESS[value] >= POLICY_STRICTNESS[current],
-	remoteToolApproval: (value, current) => APPROVAL_STRICTNESS[value] >= APPROVAL_STRICTNESS[current],
+	remoteToolApproval: (value, current) =>
+		(value !== "both" || current === "both") && APPROVAL_STRICTNESS[value] >= APPROVAL_STRICTNESS[current],
 	approvalTimeoutMs: (value, current) => value <= current,
 	pairingTtlMs: (value, current) => value <= current,
 };

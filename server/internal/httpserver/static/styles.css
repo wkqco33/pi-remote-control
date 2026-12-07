@@ -439,6 +439,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .banner-warn { color: var(--warning); background: var(--warning-bg); }
 .banner-alert { color: var(--negative); background: var(--negative-bg); }
 .banner p { font-size: 0.875rem; overflow-wrap: anywhere; }
+.approval-command {
+  margin: var(--s2) 0 0;
+  padding: var(--s2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--raised);
+  font: 0.8125rem var(--font-mono);
+  max-height: 24dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .inline-form, .banner-actions {
   display: flex;
   align-items: center;

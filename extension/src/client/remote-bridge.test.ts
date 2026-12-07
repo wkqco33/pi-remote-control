@@ -281,6 +281,61 @@ describe("RemoteBridge", () => {
 		await expect(promise2).resolves.toEqual({ approved: false, reason: "cancelled" });
 	});
 
+	it("lets a paired browser decide a shared request once and dismisses the terminal prompt", async () => {
+		const { bridge, sent } = makeHarness(true, "off", { trusted: ["paired"] });
+		let answerInTerminal: (approved: boolean) => void = () => {};
+		const terminalAnswer = new Promise<boolean>((resolve) => { answerInTerminal = resolve; });
+		const confirmInTerminal = vi.fn((_signal: AbortSignal) => terminalAnswer);
+		const pending = bridge.requestWebApproval("tc-1", "bash", {
+			args: { command: "API_TOKEN=dummy-value task check" },
+			confirmInTerminal,
+		});
+		await Promise.resolve();
+		const request = sent[0]?.payload as { requestId: string };
+		expect(request).toMatchObject({ shared: true, command: "API_TOKEN=[redacted] task check" });
+		const signal = confirmInTerminal.mock.calls[0]?.[0];
+		expect(signal?.aborted).toBe(false);
+
+		const respond = (clientId: string, approved: boolean) =>
+			bridge.handleServerMessage({ type: "approval.response", clientId, requestId: request.requestId, approved });
+		await respond("unpaired", false);
+		expect(signal?.aborted).toBe(false);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "paired" });
+		expect(sent.filter((event) => event.type === "approval.request").map((event) => event.payload))
+			.toEqual([request, request]);
+		await respond("paired", true);
+		await expect(pending).resolves.toEqual({ approved: true, reason: "user" });
+		expect(signal?.aborted).toBe(true);
+		answerInTerminal(false);
+		await respond("paired", false);
+		expect(sent.filter((event) => event.type === "approval.resolved")).toMatchObject([
+			{ payload: { requestId: request.requestId, approved: true, reason: "user" } },
+		]);
+	});
+
+	it.each([true, false])("settles the web banner when the terminal answers %s", async (approved) => {
+		const { bridge, sent } = makeHarness(false);
+		const pending = bridge.requestWebApproval("tc-1", "edit", {
+			confirmInTerminal: async () => approved,
+		});
+		const { requestId } = sent[0]?.payload as { requestId: string };
+		await expect(pending).resolves.toEqual({ approved, reason: "user" });
+		expect(sent.at(-1)).toMatchObject({ type: "approval.resolved", payload: { requestId, approved, reason: "user" } });
+	});
+
+	it("dismisses a shared terminal prompt on abort", async () => {
+		const { bridge, host } = makeHarness(false);
+		const confirmInTerminal = vi.fn((signal: AbortSignal) => new Promise<boolean>((resolve) => {
+			signal.addEventListener("abort", () => resolve(false), { once: true });
+		}));
+		const pending = bridge.requestWebApproval("tc-1", "bash", { confirmInTerminal });
+		await Promise.resolve();
+		await bridge.handleServerMessage({ type: "turn.abort", clientId: "web-1" });
+		await expect(pending).resolves.toEqual({ approved: false, reason: "cancelled" });
+		expect(confirmInTerminal.mock.calls[0]?.[0].aborted).toBe(true);
+		expect(host.abort).toHaveBeenCalledOnce();
+	});
+
 	it("approves without a browser while auto-approve is on", async () => {
 		const { bridge, sent } = makeHarness(false);
 		const pending = bridge.requestWebApproval("tc-1", "bash");
@@ -307,11 +362,16 @@ describe("RemoteBridge", () => {
 		vi.useFakeTimers();
 		try {
 			const { bridge, sent } = makeHarness(false);
-			const pending = bridge.requestWebApproval("tc-1", "bash");
+			const confirmInTerminal = vi.fn((signal: AbortSignal) => new Promise<boolean>((resolve) => {
+				signal.addEventListener("abort", () => resolve(false), { once: true });
+			}));
+			const pending = bridge.requestWebApproval("tc-1", "bash", { confirmInTerminal });
+			await Promise.resolve();
 			await bridge.handleServerMessage({ type: "history.request", clientId: "web-2" });
 			expect(sent.filter((e) => e.type === "approval.request")).toHaveLength(2);
 			vi.advanceTimersByTime(5000);
 			await expect(pending).resolves.toEqual({ approved: false, reason: "timeout" });
+			expect(confirmInTerminal.mock.calls[0]?.[0].aborted).toBe(true);
 			expect(sent.at(-1)).toMatchObject({ type: "approval.resolved", payload: { reason: "timeout" } });
 		} finally {
 			vi.useRealTimers();

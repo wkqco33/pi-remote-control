@@ -429,12 +429,23 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 
 		let approved = false;
 		let declineReason: ApprovalReason | undefined;
-		if (remoteToolApproval === "web") {
-			const outcome = await bridge.requestWebApproval(event.toolCallId, event.toolName);
+		const allowMessage = `Allow '${event.toolName}' on remote turn?`;
+		if (remoteToolApproval === "web" || remoteToolApproval === "both") {
+			const confirmInTerminal = remoteToolApproval === "both" && ctx.mode === "tui"
+				? (signal: AbortSignal) => ctx.ui.confirm(
+					"Remote tool call",
+					`${allowMessage} You can also respond from the web UI.`,
+					{ signal },
+				)
+				: undefined;
+			const outcome = await bridge.requestWebApproval(event.toolCallId, event.toolName, {
+				args: event.input,
+				confirmInTerminal,
+			});
 			approved = outcome.approved;
 			declineReason = outcome.reason;
 		} else if (remoteToolApproval === "local") {
-			approved = await ctx.ui.confirm("Remote tool call", `Allow '${event.toolName}' on remote turn?`);
+			approved = await ctx.ui.confirm("Remote tool call", allowMessage);
 		}
 		if (approved) return undefined;
 		return { block: true, reason: remoteToolDeclinedReason(event.toolName, declineReason) };

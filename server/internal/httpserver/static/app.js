@@ -249,6 +249,10 @@
     const approval = controllable(active) && !approvals.isAuto(active) && approvals.current(active);
     const seconds = approval ? Math.ceil((approval.expiresAt - Date.now()) / 1000) : 0;
     hide("approval-banner", seconds <= 0);
+    hide("approval-shared", seconds <= 0 || approval.shared !== true);
+    const command = seconds > 0 && typeof approval.command === "string" ? approval.command : "";
+    hide("approval-command", !command);
+    label("approval-command", command);
     if (seconds > 0) {
       label("approval-tool-name", approval.toolName || "Tool");
       label("approval-countdown", `(${seconds}s)`);

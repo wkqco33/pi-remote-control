@@ -5,6 +5,15 @@ const user = resolveRemoteConfig({ serverUrl: "wss://relay.example/ws/agent", re
 const apply = (project: unknown, base = user) => applyProjectConfig(base, parseRemoteConfig(project).config);
 
 describe("applyProjectConfig", () => {
+	it("requires user configuration for approval in both the web and terminal", () => {
+		const both = resolveRemoteConfig(parseRemoteConfig({ remoteToolApproval: "both" }).config, {});
+		expect(both.remoteToolApproval).toBe("both");
+		for (const remoteToolApproval of ["off", "web", "local"] as const) {
+			const base = { ...user, remoteToolApproval };
+			expect(apply({ remoteToolApproval: "both" }, base)).toEqual({ config: base, ignored: ["remoteToolApproval"] });
+		}
+		expect(apply({ remoteToolApproval: "local" }, both).config.remoteToolApproval).toBe("local");
+	});
 	it("never lets a project choose the relay or the credentials", () => {
 		const { config, ignored } = apply({
 			serverUrl: "wss://other.example/ws/agent",
