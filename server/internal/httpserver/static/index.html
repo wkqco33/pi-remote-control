@@ -44,18 +44,18 @@
     <button id="sidebar-overlay" class="sidebar-overlay" type="button" aria-label="Close sessions"></button>
 
     <main class="main-pane d-flex flex-column">
-      <header class="topbar d-flex align-items-center">
+      <header class="topbar">
         <button id="btn-toggle-sidebar" class="btn btn-ghost btn-sm mobile-only" type="button" aria-controls="sidebar" aria-expanded="false">Sessions</button>
         <div class="session-meta">
           <h1 id="active-session-title" class="session-title">No session selected</h1>
           <div id="active-session-sub" class="session-sub">Connect to a running pi session from the sidebar.</div>
         </div>
-        <div class="topbar-pickers d-flex align-items-center">
+        <div class="topbar-pickers">
           <select id="model-select" class="select-sm model-select" aria-label="Model" title="Model" disabled></select>
           <select id="thinking-select" class="select-sm thinking-select" aria-label="Thinking level" title="Thinking level" hidden disabled></select>
           <span id="context-badge" class="context-badge" role="status" aria-label="Context usage" hidden></span>
         </div>
-        <div class="topbar-actions d-flex">
+        <div class="topbar-actions">
           <button id="btn-auto-approve" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" title="Auto-approve tool requests for this session" disabled>Auto-approve: Off</button>
           <button id="btn-digest" class="btn btn-ghost btn-sm" type="button" disabled>Digest</button>
           <button id="btn-new-session" class="btn btn-ghost btn-sm" type="button" title="Start a new pi session (clears the conversation)" hidden disabled>New session</button>
@@ -69,7 +69,7 @@
           <p id="pair-description" aria-live="polite">Enter the pairing code shown in the local pi terminal.</p>
           <p id="pair-error" class="form-error hidden" role="alert"></p>
         </div>
-        <form id="pair-form" class="inline-form d-flex align-items-center">
+        <form id="pair-form" class="inline-form">
           <label class="visually-hidden" for="pair-code-input">Pairing code</label>
           <input id="pair-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" aria-describedby="pair-description pair-error" required />
           <button class="btn btn-primary btn-sm" type="submit">Pair</button>
@@ -82,7 +82,7 @@
           <strong>Tool approval requested</strong>
           <p><code id="approval-tool-name"></code> <span id="approval-countdown" class="muted"></span></p>
         </div>
-        <div class="banner-actions d-flex align-items-center">
+        <div class="banner-actions">
           <button id="btn-enable-alerts" class="btn btn-ghost btn-sm hidden" type="button" title="Show a notification when approval is needed while this tab is hidden">Enable alerts</button>
           <button id="btn-approve-tool" class="btn btn-primary btn-sm" type="button">Approve</button>
           <button id="btn-auto-approve-tool" class="btn btn-ghost btn-sm" type="button">Auto-approve</button>
@@ -114,7 +114,7 @@
           <ul id="command-menu" class="command-menu hidden" role="listbox" aria-label="Commands"></ul>
           <textarea id="prompt-input" rows="2" placeholder="Send a prompt to pi…" aria-describedby="composer-hint" aria-controls="command-menu" disabled></textarea>
           <div id="attachment-preview" class="attachment-preview hidden"></div>
-          <div class="composer-row d-flex align-items-center">
+          <div class="composer-row">
             <input id="file-input" class="visually-hidden file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled />
             <label for="file-input" class="btn btn-ghost btn-sm file-btn"><span aria-hidden="true">+</span> Image</label>
             <label class="visually-hidden" for="deliver-mode">Delivery mode when busy</label>

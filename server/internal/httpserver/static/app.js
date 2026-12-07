@@ -133,6 +133,7 @@
       mode.value = active.mode;
       pairing.clearInput();
       disarmNewSession();
+      byId("active-session-sub").classList.remove("is-expanded");
       timeline.replaceChildren(active.thread);
       attachments.render();
     }
@@ -147,11 +148,43 @@
     return sessionView.isControllable(view, client.ready);
   }
 
+  function renderMetaChip(text, extraClass) {
+    const chip = document.createElement("span");
+    chip.className = extraClass ? `meta-chip ${extraClass}` : "meta-chip";
+    chip.textContent = text;
+    return chip;
+  }
+
   function renderHeader() {
     const summary = active?.summary;
     const title = summary && sessionList.title(summary);
+    const subText = summary ? sessionView.subtitle(summary) : "Running pi sessions appear in the sidebar.";
+    const subEl = byId("active-session-sub");
     label("active-session-title", title || (active ? "Session offline" : "No session selected"));
-    label("active-session-sub", summary ? sessionView.subtitle(summary) : "Running pi sessions appear in the sidebar.");
+    subEl.title = subText;
+    if (!summary) {
+      subEl.textContent = subText;
+      return;
+    }
+    const items = [];
+    if (summary.branch) items.push(renderMetaChip(summary.branch));
+    if (summary.runningTool) items.push(renderMetaChip(summary.runningTool, "meta-chip-tool"));
+    const secondary = [
+      summary.host,
+      summary.cwd,
+      summary.extensionVersion && `ext ${summary.extensionVersion}`,
+    ].filter(Boolean).join(" · ");
+    if (secondary) {
+      const path = document.createElement("span");
+      path.className = "meta-path";
+      path.textContent = secondary;
+      items.push(path);
+    }
+    if (items.length === 0) {
+      subEl.textContent = subText;
+      return;
+    }
+    subEl.replaceChildren(...items);
   }
 
   function renderControls() {
@@ -273,7 +306,9 @@
         conversation.appendMessage(target, "system", msg);
         if (target === active) renderActive();
       } else {
-        label("active-session-sub", `Error: ${msg}`);
+        const errText = `Error: ${msg}`;
+        label("active-session-sub", errText);
+        byId("active-session-sub").title = errText;
       }
       return;
     }
@@ -350,6 +385,9 @@
     renderActive();
   }
 
+  byId("active-session-sub").onclick = () => {
+    byId("active-session-sub").classList.toggle("is-expanded");
+  };
   byId("btn-approve-tool").onclick = () => respondApproval(true);
   byId("btn-auto-approve-tool").onclick = () => setAutoApprove(true);
   byId("btn-reject-tool").onclick = () => respondApproval(false);
