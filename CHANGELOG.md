@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 같은 세션의 에이전트가 새 연결로 교체되면 이전 연결의 이벤트를 무시해 웹 세션 상태와 재생 기록을 보호합니다.
+
 ## 0.8.0 - 2026-12-05
 
 - 웹에서 새 `pi` 세션을 시작하는 런처를 추가했습니다. 확장 패키지의 `pi-remote-launcher` 데몬이 릴레이의 `/ws/launcher`에 접속해 있다가 `session.spawn` 요청이 오면 허용 루트 아래 폴더에서 `pi --mode rpc`를 실행합니다. 웹 사이드바에 `New pi session` 버튼이 생기고, 경로는 런처가 `realpath` 기준으로 허용 루트 안인지 검사합니다. `autoPair`를 켠 런처가 띄운 세션은 페어링을 건너뜁니다(`PI_REMOTE_LAUNCHED=1`). 새 메시지 `launcher.hello`, `launchers.update`, `session.spawn`, `spawn.result`와 `client.welcome.launchers`, `pi_remote_launchers` 지표가 추가됩니다.

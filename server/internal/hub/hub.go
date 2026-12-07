@@ -58,7 +58,7 @@ func New(ringSize int, ringBytes int64) *Hub {
 }
 
 // RegisterAgent registers or replaces an active pi session.
-// Returns the connection generation token used for safe unregistration.
+// Returns the connection generation token used for events and unregistration.
 func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uint64 {
 	h.mu.Lock()
 	h.nextGen++
@@ -225,8 +225,8 @@ func (h *Hub) Unsubscribe(clientID string, sessionID string) {
 	}
 }
 
-// HandleAgentEvent processes an inbound envelope from an authenticated agent.
-func (h *Hub) HandleAgentEvent(sessionID string, env protocol.Envelope) {
+// HandleAgentEvent processes an inbound envelope from the active agent connection.
+func (h *Hub) HandleAgentEvent(sessionID string, gen uint64, env protocol.Envelope) {
 	env.SessionID = sessionID
 	if env.TS == 0 {
 		env.TS = time.Now().UnixMilli()
@@ -234,7 +234,7 @@ func (h *Hub) HandleAgentEvent(sessionID string, env protocol.Envelope) {
 
 	h.mu.Lock()
 	agent, ok := h.agents[sessionID]
-	if !ok {
+	if !ok || agent.gen != gen {
 		h.mu.Unlock()
 		return
 	}

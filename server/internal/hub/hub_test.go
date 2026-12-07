@@ -54,7 +54,7 @@ func TestHubRoutingAndReplay(t *testing.T) {
 
 	// Agent emits stream.delta
 	deltaEnv, _ := protocol.NewEnvelope(protocol.TypeStreamDelta, "s1", map[string]string{"kind": "text", "delta": "hi"})
-	h.HandleAgentEvent("s1", deltaEnv)
+	h.HandleAgentEvent("s1", gen, deltaEnv)
 
 	if len(clientPeer.list()) != 1 || clientPeer.list()[0].Seq != 1 {
 		t.Fatalf("expected client to receive seq 1 delta, got %#v", clientPeer.list())
@@ -80,7 +80,7 @@ func TestHubRoutingAndReplay(t *testing.T) {
 	}
 	snapshot, _ := protocol.NewEnvelope(protocol.TypeHistorySnapshot, "s1", map[string]bool{"paired": true})
 	snapshot.ClientID = "c2"
-	h.HandleAgentEvent("s1", snapshot)
+	h.HandleAgentEvent("s1", gen, snapshot)
 	if msgs := client2.list(); len(msgs) != 1 || msgs[0].Type != protocol.TypeHistorySnapshot || msgs[0].Seq != 1 {
 		t.Fatalf("expected snapshot with replay baseline 1, got %#v", msgs)
 	}
@@ -110,7 +110,7 @@ func TestHubRoutingAndReplay(t *testing.T) {
 func TestHubResumeAndPrivatePairing(t *testing.T) {
 	h := New(2, 1<<20)
 	agent := &fakePeer{}
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", RequirePairing: true}, agent.send)
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", RequirePairing: true}, agent.send)
 	resuming, other := &fakePeer{}, &fakePeer{}
 	h.RegisterClient("resume", resuming.send)
 	h.RegisterClient("other", other.send)
@@ -119,7 +119,7 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	for _, target := range []string{"", "other", "resume"} {
 		challenge, _ := protocol.NewEnvelope(protocol.TypePairRequired, "s1", nil)
 		challenge.ClientID = target
-		h.HandleAgentEvent("s1", challenge)
+		h.HandleAgentEvent("s1", gen, challenge)
 	}
 	if msgs := other.list(); len(msgs) != 1 || msgs[0].Type != protocol.TypePairRequired || msgs[0].ClientID != "other" || msgs[0].Seq != 0 {
 		t.Fatalf("expected only the targeted challenge without a sequence, got %#v", msgs)
@@ -129,9 +129,9 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	}
 
 	delta, _ := protocol.NewEnvelope(protocol.TypeStreamDelta, "s1", nil)
-	h.HandleAgentEvent("s1", delta)
-	h.HandleAgentEvent("s1", delta)
-	h.HandleAgentEvent("s1", delta)
+	h.HandleAgentEvent("s1", gen, delta)
+	h.HandleAgentEvent("s1", gen, delta)
+	h.HandleAgentEvent("s1", gen, delta)
 	h.Subscribe("resume", "s1", 1)
 	if !expectHistoryRequest(t, agent, "resume").PairStatusOnly {
 		t.Fatal("resume should request only fresh pairing status after replay")
@@ -142,7 +142,7 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 
 	status, _ := protocol.NewEnvelope(protocol.TypePairStatus, "s1", map[string]bool{"paired": true})
 	status.ClientID = "resume"
-	h.HandleAgentEvent("s1", status)
+	h.HandleAgentEvent("s1", gen, status)
 	if msgs := resuming.list(); len(msgs) != 3 || msgs[2].Type != protocol.TypePairStatus || msgs[2].Seq != 0 {
 		t.Fatalf("expected targeted pairing status, got %#v", msgs)
 	}
@@ -150,7 +150,7 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 		t.Fatalf("pairing status leaked to another client: %#v", msgs)
 	}
 
-	h.HandleAgentEvent("s1", delta)
+	h.HandleAgentEvent("s1", gen, delta)
 	for _, seq := range []uint64{1, 9} {
 		h.Subscribe("resume", "s1", seq)
 		if expectHistoryRequest(t, agent, "resume").PairStatusOnly {
@@ -159,6 +159,46 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	}
 	if msgs := resuming.list(); len(msgs) != 4 {
 		t.Fatalf("unexpected replay with an unusable cursor: %#v", msgs)
+	}
+}
+
+func TestReplacedAgentEventsDoNotChangeSession(t *testing.T) {
+	h := New(8, 1<<20)
+	sessionID := "s1"
+	hello := protocol.AgentHelloPayload{SessionID: sessionID, State: "idle"}
+	oldGeneration := h.RegisterAgent(hello, (&fakePeer{}).send)
+	delta, _ := protocol.NewEnvelope(protocol.TypeStreamDelta, sessionID, nil)
+	h.HandleAgentEvent(sessionID, oldGeneration, delta)
+
+	viewer := &fakePeer{}
+	h.RegisterClient("viewer", viewer.send)
+	h.Subscribe("viewer", sessionID, 0)
+	newGeneration := h.RegisterAgent(hello, (&fakePeer{}).send)
+	before := len(viewer.list())
+	staleState, _ := protocol.NewEnvelope(protocol.TypeSessionState, sessionID, protocol.SessionStatePayload{State: "busy"})
+	staleHistory, _ := protocol.NewEnvelope(protocol.TypeHistorySnapshot, sessionID, nil)
+	staleHistory.ClientID = "viewer"
+	h.HandleAgentEvent(sessionID, oldGeneration, staleState)
+	h.HandleAgentEvent(sessionID, oldGeneration, staleHistory)
+	h.UnregisterAgent(sessionID, oldGeneration, "old connection closed")
+
+	sessions := h.ListSessions()
+	if len(sessions) != 1 || sessions[0].State != "idle" || sessions[0].LastSeq != 1 {
+		t.Fatalf("old connection changed the replacement session: %+v", sessions)
+	}
+	if got := viewer.list()[before:]; len(got) != 0 {
+		t.Fatalf("old connection delivered events to the viewer: %+v", got)
+	}
+
+	h.HandleAgentEvent(sessionID, newGeneration, delta)
+	if got := viewer.list()[before:]; len(got) != 1 || got[0].Type != protocol.TypeStreamDelta || got[0].Seq != 2 {
+		t.Fatalf("expected replacement connection's live event at sequence 2, got %+v", got)
+	}
+	reconnecting := &fakePeer{}
+	h.RegisterClient("reconnecting", reconnecting.send)
+	h.Subscribe("reconnecting", sessionID, 1)
+	if got := reconnecting.list(); len(got) != 1 || got[0].Type != protocol.TypeStreamDelta || got[0].Seq != 2 {
+		t.Fatalf("expected only the replacement connection's event in replay, got %+v", got)
 	}
 }
 
@@ -179,7 +219,7 @@ func expectHistoryRequest(t *testing.T, agent *fakePeer, target string) protocol
 func TestSessionStatePropagatesAutoApprove(t *testing.T) {
 	h := New(8, 1<<20)
 	off, on := false, true
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", AutoApprove: &off, ExtensionVersion: "1.2.3"}, func(protocol.Envelope) bool { return true })
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", AutoApprove: &off, ExtensionVersion: "1.2.3"}, func(protocol.Envelope) bool { return true })
 	if got := h.ListSessions()[0].ExtensionVersion; got != "1.2.3" {
 		t.Fatalf("expected extension version from hello, got %q", got)
 	}
@@ -191,7 +231,7 @@ func TestSessionStatePropagatesAutoApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.HandleAgentEvent("s1", env)
+	h.HandleAgentEvent("s1", gen, env)
 	if got := h.ListSessions()[0].AutoApprove; got == nil || !*got {
 		t.Fatalf("expected autoApprove=true after session.state, got %v", got)
 	}
@@ -199,7 +239,7 @@ func TestSessionStatePropagatesAutoApprove(t *testing.T) {
 
 func TestSessionStatePropagatesModelRef(t *testing.T) {
 	h := New(8, 1<<20)
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", Model: "small", ModelRef: "acme/small"}, func(protocol.Envelope) bool { return true })
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", Model: "small", ModelRef: "acme/small"}, func(protocol.Envelope) bool { return true })
 	if got := h.ListSessions()[0].ModelRef; got != "acme/small" {
 		t.Fatalf("expected modelRef from hello, got %q", got)
 	}
@@ -207,7 +247,7 @@ func TestSessionStatePropagatesModelRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.HandleAgentEvent("s1", env)
+	h.HandleAgentEvent("s1", gen, env)
 	if got := h.ListSessions()[0].ModelRef; got != "acme/large" {
 		t.Fatalf("expected modelRef from session.state, got %q", got)
 	}
@@ -215,7 +255,7 @@ func TestSessionStatePropagatesModelRef(t *testing.T) {
 
 func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
 	h := New(8, 1<<20)
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return true })
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return true })
 	received := map[string]int{}
 	for _, id := range []string{"a", "b"} {
 		h.RegisterClient(id, func(env protocol.Envelope) bool {
@@ -232,7 +272,7 @@ func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.ClientID = "a"
-	h.HandleAgentEvent("s1", env)
+	h.HandleAgentEvent("s1", gen, env)
 
 	if received["a"] != 1 || received["b"] != 0 {
 		t.Fatalf("unexpected delivery: %v", received)
@@ -314,7 +354,7 @@ func TestSessionReplacedSkippedWithoutRealPredecessor(t *testing.T) {
 func TestStateEventUpdatesThinkingLevelAndContextUsage(t *testing.T) {
 	h := New(8, 1<<20)
 	noop := func(protocol.Envelope) bool { return true }
-	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", ThinkingLevel: "low"}, noop)
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", ThinkingLevel: "low"}, noop)
 	if got := h.ListSessions()[0]; got.ThinkingLevel != "low" || got.ContextUsage != nil {
 		t.Fatalf("unexpected initial summary: %+v", got)
 	}
@@ -325,7 +365,7 @@ func TestStateEventUpdatesThinkingLevelAndContextUsage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.HandleAgentEvent("s1", env)
+		h.HandleAgentEvent("s1", gen, env)
 	}
 	send(protocol.SessionStatePayload{State: "idle", ThinkingLevel: "high",
 		ContextUsage: &protocol.ContextUsage{Tokens: &tokens, ContextWindow: 200000, Percent: &percent}})
