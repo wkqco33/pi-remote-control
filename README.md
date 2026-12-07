@@ -158,6 +158,7 @@ pi install git:github.com/wkqco33/pi-remote-control
 ## 검증 및 문서
 
 - 전체 검증: `task check`
+- Linux 또는 macOS에서 `task launcher:real-e2e`를 실행하면 실제 `pi`의 웹 기동, 세션 등록, 런처 종료 시 자식 프로세스 정리를 검증합니다. Chrome 또는 Chromium과 확장의 개발 의존성이 필요합니다. 임시 설정과 로컬 릴레이를 사용하므로 모델 인증 정보가 필요하지 않습니다. 확장 개발 의존성의 `pi`를 기본으로 사용하며, 다른 설치본은 `PI_SMOKE_PI_COMMAND=/path/to/pi`로 지정할 수 있습니다.
 - 와이어 프로토콜 명세: [docs/protocol.md](docs/protocol.md)
 - 기여 안내: [CONTRIBUTING.md](CONTRIBUTING.md)
 - 변경 이력: [CHANGELOG.md](CHANGELOG.md)

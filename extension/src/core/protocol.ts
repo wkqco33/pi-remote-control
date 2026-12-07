@@ -3,6 +3,8 @@
  * Mirrors `server/internal/protocol/types.go`.
  */
 
+import { Buffer } from "node:buffer";
+
 export const PROTOCOL_VERSION = 1;
 
 export type AgentState = "idle" | "busy";
@@ -198,7 +200,11 @@ export type LauncherInboundMessage =
 	| { readonly type: "spawn.invalid"; readonly clientId: string; readonly requestId: string };
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-export const MAX_CWD_CHARS = 1024;
+const MAX_SPAWN_CWD_BYTES = 1024;
+
+export function isValidSpawnCwd(cwd: string): boolean {
+	return cwd.length > 0 && Buffer.byteLength(cwd, "utf8") <= MAX_SPAWN_CWD_BYTES && !cwd.includes("\0");
+}
 
 export function parseLauncherEnvelope(raw: string): LauncherInboundMessage | null {
 	let parsed: unknown;
@@ -229,9 +235,7 @@ export function parseLauncherEnvelope(raw: string): LauncherInboundMessage | nul
 				typeof launcherId !== "string" ||
 				!launcherId ||
 				typeof cwd !== "string" ||
-				cwd.length === 0 ||
-				cwd.length > MAX_CWD_CHARS ||
-				cwd.includes("\0")
+				!isValidSpawnCwd(cwd)
 			) {
 				return { type: "spawn.invalid", clientId, requestId };
 			}

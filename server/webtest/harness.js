@@ -59,6 +59,7 @@ class Element {
 function load(...files) {
   const frames = [];
   const sandbox = {
+    TextEncoder,
     document: { createElement: (tag) => new Element(tag) },
     requestAnimationFrame: (callback) => frames.push(callback),
     PiMarkdown: { render: (text) => text || "" },

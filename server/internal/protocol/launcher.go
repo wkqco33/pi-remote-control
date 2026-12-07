@@ -12,7 +12,7 @@ const (
 	MaxLauncherRootLen    = 512
 	MaxLauncherVersionLen = 64
 	MaxRequestIDLen       = 64
-	MaxSpawnCwdLen        = 1024
+	MaxSpawnCwdBytes      = 1024
 	MaxResultCodeLen      = 64
 	MaxResultMessageLen   = 512
 )
@@ -93,7 +93,7 @@ func (p SessionSpawnPayload) Validate() error {
 	if !ValidRequestID(p.RequestID) {
 		return errors.New("invalid requestId")
 	}
-	if p.Cwd == "" || len(p.Cwd) > MaxSpawnCwdLen || strings.ContainsRune(p.Cwd, 0) {
+	if p.Cwd == "" || len(p.Cwd) > MaxSpawnCwdBytes || strings.ContainsRune(p.Cwd, 0) {
 		return errors.New("invalid cwd")
 	}
 	return nil

@@ -33,6 +33,7 @@ func TestLauncherHelloValidate(t *testing.T) {
 }
 
 func TestSessionSpawnValidate(t *testing.T) {
+	cwdAtByteLimit := "/" + strings.Repeat("가", 341)
 	tests := []struct {
 		name  string
 		p     SessionSpawnPayload
@@ -46,6 +47,8 @@ func TestSessionSpawnValidate(t *testing.T) {
 		{"nul cwd", SessionSpawnPayload{LauncherID: "l1", Cwd: "/x\x00y", RequestID: "r1"}, false},
 		{"cwd 1024", SessionSpawnPayload{LauncherID: "l1", Cwd: strings.Repeat("a", 1024), RequestID: "r1"}, true},
 		{"cwd 1025", SessionSpawnPayload{LauncherID: "l1", Cwd: strings.Repeat("a", 1025), RequestID: "r1"}, false},
+		{"UTF-8 cwd 1024 bytes", SessionSpawnPayload{LauncherID: "l1", Cwd: cwdAtByteLimit, RequestID: "r1"}, true},
+		{"UTF-8 cwd 1025 bytes", SessionSpawnPayload{LauncherID: "l1", Cwd: cwdAtByteLimit + "a", RequestID: "r1"}, false},
 	}
 	for _, tt := range tests {
 		if got := tt.p.Validate() == nil; got != tt.valid {

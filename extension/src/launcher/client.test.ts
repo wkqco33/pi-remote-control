@@ -196,4 +196,11 @@ describe("parseLauncherEnvelope", () => {
 		expect(parseLauncherEnvelope("not json")).toBeNull();
 		expect(parseLauncherEnvelope(JSON.stringify({ type: "unknown.thing" }))).toBeNull();
 	});
+
+	it("counts the cwd limit in UTF-8 bytes", () => {
+		const cwd = `/${"가".repeat(341)}`;
+		const parse = (path: string) => parseLauncherEnvelope(JSON.stringify(spawnFrame({}, { cwd: path })));
+		expect(parse(cwd)).toMatchObject({ type: "session.spawn", cwd });
+		expect(parse(`${cwd}a`)).toMatchObject({ type: "spawn.invalid" });
+	});
 });

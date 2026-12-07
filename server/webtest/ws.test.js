@@ -58,6 +58,16 @@ test("says hello and passes on sessions that arrive before the welcome", () => {
   assert.deepEqual(statuses, ["connecting", "connected"]);
 });
 
+test("keeps the latest launcher list when updates arrive before the welcome", () => {
+  const { sockets: [socket], seen } = setup();
+  socket.receive({ type: "launchers.update", payload: { launchers: [{ launcherId: "removed" }] } });
+  socket.receive({ type: "launchers.update", payload: { launchers: [] } });
+  assert.equal(seen.length, 0);
+  socket.receive({ ...welcome, payload: { ...welcome.payload, launchers: [{ launcherId: "removed" }] } });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].payload.launchers.length, 0);
+});
+
 test("drops replayed events and resumes from a private history snapshot", () => {
   const { client, sockets: [socket], seen } = setup();
   socket.receive(welcome);

@@ -6,7 +6,8 @@
 
   const SPAWN_TIMEOUT_MS = 20000;
   const ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-  const MAX_CWD = 1024;
+  const MAX_CWD_BYTES = 1024;
+  const utf8 = new TextEncoder();
 
   const MESSAGES = {
     launcher_offline: "The launcher is not connected.",
@@ -53,7 +54,7 @@
   // The session.spawn envelope, or null while the form is incomplete or invalid.
   function buildRequest(launcherId, cwd, requestId) {
     if (!launcherId || !ID_RE.test(requestId)) return null;
-    if (!cwd || cwd.length > MAX_CWD || cwd.includes("\0")) return null;
+    if (!cwd || cwd.includes("\0") || utf8.encode(cwd).byteLength > MAX_CWD_BYTES) return null;
     return { type: "session.spawn", payload: { launcherId, cwd, requestId } };
   }
 
@@ -107,7 +108,6 @@
     const pending = createPending();
     let launchers = [];
     let timer = 0;
-    let startedCount = -1;
 
     function setBusy(busy) {
       for (const el of [select, cwd, start]) el.disabled = busy;
@@ -152,12 +152,13 @@
 
     function open() {
       if (launchers.length === 0) return;
-      show("", false);
-      if (!isPending(pending)) setBusy(false);
-      select.value = "";
-      cwd.value = "";
+      if (!isPending(pending)) {
+        show("", false);
+        setBusy(false);
+        select.value = "";
+        cwd.value = "";
+      }
       renderOptions();
-      startedCount = -1;
       dialog.showModal();
       cwd.focus();
     }
@@ -166,16 +167,19 @@
       clearTimeout(timer);
       setBusy(false);
       show(result.text, !result.ok);
-      if (result.ok) startedCount = result.sessions;
     }
 
     function submit(event) {
       event.preventDefault();
       if (isPending(pending)) return;
       const id = newRequestId(global.crypto, Date.now(), Math.random);
-      const request = buildRequest(select.value, cwd.value.trim(), id);
+      const path = cwd.value.trim();
+      const request = buildRequest(select.value, path, id);
       if (!request) {
-        show("Choose a launcher and enter an absolute folder path.", true);
+        const reason = utf8.encode(path).byteLength > MAX_CWD_BYTES
+          ? `Use a folder path of at most ${MAX_CWD_BYTES} UTF-8 bytes.`
+          : "Choose a launcher and enter an absolute folder path.";
+        show(reason, true);
         return;
       }
       begin(pending, id, Date.now());
@@ -192,18 +196,15 @@
       }, SPAWN_TIMEOUT_MS);
     }
 
-    function onResult(payload, sessionCount) {
+    function onResult(payload) {
       const result = resolve(pending, payload);
-      if (!result) return;
-      finish({ ...result, sessions: sessionCount });
+      if (result) finish(result);
     }
 
-    // Closes the dialog once a new session shows up after a successful start.
-    function onSessions(count) {
-      if (startedCount >= 0 && count > startedCount && dialog.open) {
-        startedCount = -1;
-        dialog.close();
-      }
+    function reset() {
+      clearTimeout(timer);
+      pending.requestId = "";
+      setLaunchers([]);
     }
 
     button.onclick = open;
@@ -214,7 +215,7 @@
     };
     byId("btn-launch-cancel").onclick = () => dialog.close();
 
-    return { setLaunchers, onResult, onSessions, isOpen: () => dialog.open };
+    return { setLaunchers, onResult, reset };
   }
 
   global.PiLauncherPanel = {

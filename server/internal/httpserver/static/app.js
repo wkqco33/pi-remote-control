@@ -271,9 +271,8 @@
   function handleEnvelope(env) {
     const payload = env.payload || {};
     if (env.type === "client.welcome" || env.type === "sessions.update") {
-      launcher.setLaunchers(payload.launchers);
+      if (env.type === "client.welcome") launcher.setLaunchers(payload.launchers);
       updateSessions(payload.sessions || []);
-      launcher.onSessions(sessions.length);
       return;
     }
     if (env.type === "launchers.update") {
@@ -281,7 +280,7 @@
       return;
     }
     if (env.type === "spawn.result") {
-      launcher.onResult(payload, sessions.length);
+      launcher.onResult(payload);
       return;
     }
     if (env.type === "session.replaced") {
@@ -454,6 +453,7 @@
 
   function clearWorkspace() {
     client.subscriptions.clear();
+    launcher.reset();
     views.clear();
     sessions = [];
     active = null;

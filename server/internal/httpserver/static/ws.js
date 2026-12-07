@@ -12,6 +12,7 @@
       this.attempt = 0;
       this.reconnectTimer = null;
       this.earlySessions = null;
+      this.earlyLaunchers = null;
       this.subscriptions = new Map();
     }
 
@@ -22,6 +23,7 @@
       const ws = new WebSocket(`${proto}//${location.host}/ws/client`);
       this.ws = ws;
       this.earlySessions = null;
+      this.earlyLaunchers = null;
 
       // A replaced socket may still fire events; they are ignored.
       ws.addEventListener("open", () => {
@@ -51,6 +53,10 @@
         this.earlySessions = env.payload.sessions;
         return;
       }
+      if (!this.ready && env.type === "launchers.update") {
+        this.earlyLaunchers = env.payload.launchers;
+        return;
+      }
       if (env.type === "client.welcome") this.welcome(env);
       if (!this.advanceSequence(env)) return;
       this.onEnvelope(env);
@@ -61,6 +67,7 @@
     // subscribed while handling it are requested only once.
     welcome(env) {
       if (this.earlySessions) env.payload.sessions = this.earlySessions;
+      if (this.earlyLaunchers) env.payload.launchers = this.earlyLaunchers;
       this.relayClientId = env.payload.clientId;
       this.attempt = 0;
       this.ready = true;

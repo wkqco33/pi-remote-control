@@ -4,7 +4,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import { expandHomePath } from "../config.js";
-import { MAX_CWD_CHARS } from "../core/protocol.js";
+import { isValidSpawnCwd } from "../core/protocol.js";
 
 export type CwdResult =
 	| { readonly ok: true; readonly path: string }
@@ -26,7 +26,7 @@ async function realDirectory(path: string): Promise<string | null> {
 }
 
 export async function validateCwd(cwd: string, roots: readonly string[], homeDir: string = homedir()): Promise<CwdResult> {
-	if (cwd.length === 0 || cwd.length > MAX_CWD_CHARS || cwd.includes("\0")) {
+	if (!isValidSpawnCwd(cwd)) {
 		return { ok: false, code: "invalid_cwd", message: "cwd is not a valid path" };
 	}
 	const expanded = expandHomePath(cwd, homeDir);

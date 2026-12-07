@@ -1,4 +1,4 @@
-// Browser smoke test: system Chrome (CDP) <-> real Go relay <-> fake agents.
+// Browser smoke test: system Chrome (CDP) <-> real Go relay <-> fake agents and launcher.
 // No dependencies; needs Node >= 22 (global WebSocket and fetch).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkRealPi } from "./real-pi-smoke.mjs";
 
 const TOKEN = "smoke-secret-token";
 const SERVER_BIN = new URL("../bin/pi-remote-server", import.meta.url).pathname;
@@ -114,6 +115,30 @@ async function fakeAgent(port, { sessionId, sessionName, previousSessionId, mode
 	return agent;
 }
 
+async function fakeLauncher(port) {
+	const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launcher`);
+	cleanups.push(() => ws.close());
+	const launcherId = "smoke-launcher";
+	const requests = [];
+	const send = (env) => ws.send(JSON.stringify(env));
+	ws.addEventListener("message", (ev) => {
+		const env = JSON.parse(String(ev.data));
+		if (env.type === "session.spawn") requests.push(env);
+	});
+	await new Promise((resolve, reject) => {
+		ws.addEventListener("open", resolve, { once: true });
+		ws.addEventListener("error", () => reject(new Error("launcher websocket error")), { once: true });
+	});
+	send({ type: "launcher.hello", payload: { launcherId, host: "smoke-host", roots: ["/tmp"], serverToken: TOKEN, protocolVersion: 1 } });
+	return {
+		ws,
+		requests,
+		reply({ clientId, payload: { requestId } }) {
+			send({ type: "spawn.result", clientId, payload: { requestId, launcherId, ok: true, pid: 42 } });
+		},
+	};
+}
+
 function findChrome() {
 	const candidates = [process.env.CHROME_BIN, "google-chrome", "chromium", "chromium-browser"].filter(Boolean);
 	return candidates.find((bin) => spawnSync(bin, ["--version"], { stdio: "ignore" }).status === 0);
@@ -185,26 +210,99 @@ async function openPage(devtoolsPort, url) {
 		await waitFor("page load", async () => (await evaluate("document.readyState")) === "complete");
 	};
 	await navigate(url);
-	return { evaluate, navigate, errors };
+	return { send, evaluate, navigate, errors };
 }
 
 function step(msg) {
 	console.log(`- ${msg}`);
 }
 
+async function checkLauncherDialog(port, page, agent) {
+	const launcher = await fakeLauncher(port);
+	const ev = page.evaluate;
+	const visible = `!document.getElementById('btn-launch').classList.contains('hidden')`;
+	const dialogOpen = `document.getElementById('launch-dialog').open`;
+	const message = `document.getElementById('launch-message').textContent`;
+	await waitFor("launcher button appears", () => ev(visible));
+	await ev(`document.getElementById('btn-launch').click()`);
+	if (!(await ev(dialogOpen))) throw new Error("launcher dialog did not open");
+	await ev(`(() => {
+		document.getElementById('launch-cwd').value = '/' + '가'.repeat(341) + 'a';
+		document.getElementById('btn-launch-start').click();
+	})()`);
+	if (!(await ev(`${message}.includes('1024 UTF-8 bytes')`))) throw new Error("missing path byte limit feedback");
+	await ev(`(() => {
+		document.getElementById('launch-cwd').value = '/tmp/smoke';
+		document.getElementById('btn-launch-start').click();
+	})()`);
+	const request = await waitFor("launcher receives start request", () => launcher.requests[0]);
+	if (request.payload.cwd !== "/tmp/smoke") throw new Error("launcher received a different folder");
+	agent.send("session.state", { state: "busy" });
+	await waitFor("busy state reaches browser", () => ev(`!document.getElementById('btn-abort').disabled`));
+	if (!(await ev(`${visible} && ${dialogOpen}`))) throw new Error("session state hid the launcher or closed its dialog");
+
+	// An agent can register before the launcher reports that its child started.
+	const started = await fakeAgent(port, { sessionId: "launched", sessionName: "launched-session" });
+	const listed = (name) => ev(`document.getElementById('session-list').textContent.includes(${JSON.stringify(name)})`);
+	await waitFor("launched session listed before spawn result", () => listed("launched-session"));
+	launcher.reply(request);
+	await waitFor("successful launch is reported", () => ev(`${message}.includes('Started (pid 42)')`));
+
+	const other = await fakeAgent(port, { sessionId: "unrelated", sessionName: "unrelated-session" });
+	await waitFor("unrelated session listed after spawn result", () => listed("unrelated-session"));
+	if (!(await ev(`${visible} && ${dialogOpen} && ${message}.includes('Started (pid 42)')`))) {
+		throw new Error("session list update cleared the launch result");
+	}
+	await ev(`document.getElementById('btn-launch-cancel').click()`);
+	if (await ev(dialogOpen)) throw new Error("Close did not dismiss the launch dialog");
+	started.ws.close();
+	other.ws.close();
+	launcher.ws.close();
+	agent.send("session.state", { state: "idle" });
+	await waitFor("launcher goes offline and active agent returns to idle", () =>
+		ev(`!(${visible}) && document.getElementById('btn-abort').disabled`),
+	);
+	step("launcher dialog survives session changes, validates path bytes, and keeps the start result visible");
+}
+
+async function checkTopbar(page) {
+	for (const width of [320, 900, 1440]) {
+		await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+		await waitFor(`topbar viewport resizes to ${width}px`, () => page.evaluate(`innerWidth === ${width}`));
+		const layout = await page.evaluate(`(() => {
+			const bar = document.querySelector('.topbar');
+			const bounds = bar.getBoundingClientRect();
+			const controls = [...bar.querySelectorAll('h1, button, select, .context-badge')].filter((el) => el.getClientRects().length);
+			return {
+				overflow: document.documentElement.scrollWidth > innerWidth || bar.scrollWidth > bar.clientWidth,
+				outside: controls.filter((el) => {
+					const rect = el.getBoundingClientRect();
+					return !rect.width || rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
+				}).map((el) => el.id),
+			};
+		})()`);
+		if (layout.overflow || layout.outside.length) throw new Error(`topbar at ${width}px: ${JSON.stringify(layout)}`);
+	}
+	await page.send("Emulation.clearDeviceMetricsOverride");
+	step("topbar controls fit at 320px, 900px, and 1440px");
+}
+
 async function run() {
+	const realPi = process.env.SMOKE_REAL_PI === "1";
 	const chrome = findChrome();
 	if (!chrome) {
 		console.log("SKIP: no Chrome found");
-		process.exit(process.env.SMOKE_REQUIRE_BROWSER === "1" ? 1 : 0);
+		process.exit(realPi || process.env.SMOKE_REQUIRE_BROWSER === "1" ? 1 : 0);
 	}
 	const { port, base } = await startRelay();
 	step(`relay up on ${base}`);
-	const agent1 = await fakeAgent(port, { sessionId: "smoke-1", sessionName: "smoke-one" });
-	await waitFor("relay lists smoke-1", async () => {
-		const res = await fetch(`${base}/api/sessions`, { headers: { Authorization: `Bearer ${TOKEN}` } });
-		return (await res.json()).sessions?.some((s) => s.sessionId === "smoke-1");
-	});
+	const agent1 = realPi ? null : await fakeAgent(port, { sessionId: "smoke-1", sessionName: "smoke-one" });
+	if (agent1) {
+		await waitFor("relay lists smoke-1", async () => {
+			const res = await fetch(`${base}/api/sessions`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+			return (await res.json()).sessions?.some((s) => s.sessionId === "smoke-1");
+		});
+	}
 
 	const devtoolsPort = await launchChrome(chrome);
 	const page = await openPage(devtoolsPort, `${base}/`);
@@ -217,11 +315,20 @@ async function run() {
 	);
 	if (status !== 204) throw new Error(`browser-auth returned ${status}`);
 	await page.navigate(`${base}/`);
+	if (realPi) {
+		await checkRealPi({ port, base, token: TOKEN, page, waitFor, cleanups });
+		if (page.errors.length) throw new Error(`browser console errors:\n${page.errors.join("\n")}`);
+		return;
+	}
 	await waitFor("active session smoke-one with 3 models", async () => {
 		const state = await q("#model-select", "({title: document.getElementById('active-session-title').textContent, n: e.options.length, value: e.value, disabled: e.disabled})");
 		return state && state.title === "smoke-one" && state.n === 3 && state.value === "acme/small" && !state.disabled;
 	});
 	step("signed in; session active; model select enabled with 3 models (acme/small)");
+	await checkLauncherDialog(port, page, agent1);
+	agent1.send("session.state", { contextUsage: { tokens: 9000, contextWindow: 12000, percent: 75 } });
+	await waitFor("context usage badge is visible", () => q("#context-badge", "!e.hidden"));
+	await checkTopbar(page);
 
 	// Model change.
 	await ev(`(() => { const s = document.getElementById('model-select'); s.value = 'acme/large'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
@@ -272,6 +379,12 @@ async function run() {
 	});
 	await ev(`(() => { const s = document.getElementById('theme-select'); s.value = 'system'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
 	step("theme select applies GitHub Dark, persists across reload, and returns to system");
+
+	const launcher = await fakeLauncher(port);
+	await waitFor("launcher visible before sign-out", () => q("#btn-launch", `!e.classList.contains('hidden')`));
+	await ev(`document.getElementById('btn-auth-settings').click(); document.getElementById('btn-sign-out').click()`);
+	await waitFor("launcher hidden after sign-out", () => q("#btn-launch", `e.classList.contains('hidden')`));
+	launcher.ws.close();
 
 	if (page.errors.length) throw new Error(`browser console errors:\n${page.errors.join("\n")}`);
 	step("no console errors");

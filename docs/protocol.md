@@ -61,7 +61,7 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - `pair.submit`: `{ sessionId, code }`
 - `prompt.send`: `{ sessionId, text, deliverAs?: "steer"|"followUp", images?: [{ mediaType, data }] }`. `/`로 시작하는 `text`는 확장이 명령으로 해석합니다. 프롬프트 템플릿과 스킬은 확장하고, `/compact`, `/model`, `/thinking`, `/new`는 확장 API로 실행합니다. `/new`는 작업 중이거나 인자·이미지가 있으면 거절하며, 성공 결과를 먼저 보낸 뒤 `pi`의 `/new`와 같이 세션을 교체합니다. `/update`와 `/reload`는 `remoteUpdate`를 켠 경우에만 실행합니다. 확장 명령과 알 수 없는 명령은 거절합니다. `//`로 시작하면 `/` 하나를 제거한 일반 텍스트이며, 첫 단어에 `/`가 더 있으면 파일 경로로 보고 그대로 전달합니다.
 - `turn.abort`: `{ sessionId }`
-- `session.spawn`: `{ launcherId, cwd, requestId }`. 세션 단위가 아니므로 `HandleClientCommand`를 거치지 않고 해당 런처로 전달되며(최상위 `clientId`는 요청 클라이언트로 설정), 결과는 `spawn.result`로 돌아옵니다. `requestId`는 1~64자(영숫자 `._:-`), `cwd`는 1~1024자이며 NUL을 포함할 수 없습니다. 감사 로그에는 `launcherId`, `cwd`(잘라서 기록), `requestId`만 남기고 토큰은 남기지 않으며, `pi_remote_client_commands_total{type="session.spawn"}`으로 집계합니다.
+- `session.spawn`: `{ launcherId, cwd, requestId }`. 세션 단위가 아니므로 `HandleClientCommand`를 거치지 않고 해당 런처로 전달되며(최상위 `clientId`는 요청 클라이언트로 설정), 결과는 `spawn.result`로 돌아옵니다. `requestId`는 1~64자(영숫자 `._:-`)입니다. `cwd`는 UTF-8로 인코딩한 경로가 1~1,024바이트여야 하며 NUL을 포함할 수 없습니다. 감사 로그에는 `launcherId`, `cwd`(잘라서 기록), `requestId`만 남기고 토큰은 남기지 않으며, `pi_remote_client_commands_total{type="session.spawn"}`으로 집계합니다.
 - `approval.response`: `{ sessionId, requestId, approved }`
 - `approval.mode`: `{ sessionId, autoApprove }`. 에이전트의 자동 승인 모드를 변경합니다. 페어링을 요구하는 세션은 페어링한 클라이언트만 변경할 수 있습니다.
 - `digest.request`: `{ sessionId }`

@@ -53,6 +53,12 @@ test("buildRequest builds the envelope and validates fields", () => {
   assert.equal(panel.buildRequest("a", "/w", "r".repeat(65)), null);
 });
 
+test("buildRequest limits cwd to 1024 UTF-8 bytes", () => {
+  const cwd = "/" + "가".repeat(341);
+  assert.equal(panel.buildRequest("a", cwd, "r1").payload.cwd, cwd);
+  assert.equal(panel.buildRequest("a", cwd + "a", "r1"), null);
+});
+
 test("describeResult maps every code and falls back to the message", () => {
   assert.equal(panel.describeResult({ ok: true, pid: 42 }).text,
     "Started (pid 42) — it appears in the sidebar when it connects.");

@@ -37,6 +37,14 @@ tasks:
     cmds:
       - node scripts/browser-smoke.mjs
 
+  launcher:real-e2e:
+    deps: [server:build]
+    env:
+      SMOKE_REAL_PI: "1"
+    cmds:
+      - npm --prefix extension run build
+      - node scripts/browser-smoke.mjs
+
   check:
     cmds:
       - task: server:test

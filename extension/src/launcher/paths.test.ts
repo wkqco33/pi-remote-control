@@ -72,6 +72,15 @@ describe("validateCwd", () => {
 		}
 	});
 
+	it("rejects cwd above the UTF-8 byte limit before resolving it", async () => {
+		const cwd = `/${"가".repeat(341)}a`;
+		expect(await validateCwd(cwd, [root])).toMatchObject({
+			ok: false,
+			code: "invalid_cwd",
+			message: "cwd is not a valid path",
+		});
+	});
+
 	it("expands ~ using the given home and still enforces roots", async () => {
 		expect(await validateCwd("~/proj", [root], root)).toEqual({ ok: true, path: join(root, "proj") });
 		expect(await validateCwd("~/secret", [root], outside)).toMatchObject({ ok: false, code: "outside_roots" });
