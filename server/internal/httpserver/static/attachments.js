@@ -3,7 +3,10 @@
 
   const { byId, hide } = global.PiDom;
   const MAX_IMAGES = 4;
-  const MAX_BYTES = 8 * 1024 * 1024;
+  // 4 images at 1.5 MiB decode to 2 MiB of base64 each, 8 MiB total, under
+  // the relay's 10 MiB default WebSocket message limit.
+  const MAX_BYTES = 1.5 * 1024 * 1024;
+  const MAX_TOTAL_ENCODED = 8 * 1024 * 1024;
 
   // Resolves to the base64 body of the file, or null if it cannot be read.
   function readBase64(file) {
@@ -43,10 +46,11 @@
       const files = Array.from(input.files || []).slice(0, MAX_IMAGES);
       input.value = "";
       if (!canAttach(owner)) return;
+      const encodedLength = () => owner.images.reduce((total, image) => total + image.data.length, 0);
       for (const file of files) {
         if (file.size > MAX_BYTES || owner.images.length >= MAX_IMAGES) continue;
         const data = await readBase64(file);
-        if (data && owner.images.length < MAX_IMAGES) {
+        if (data && owner.images.length < MAX_IMAGES && encodedLength() + data.length <= MAX_TOTAL_ENCODED) {
           owner.images.push({ mediaType: file.type || "image/png", data, name: file.name });
         }
       }

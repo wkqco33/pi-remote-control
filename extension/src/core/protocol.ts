@@ -200,8 +200,9 @@ export type LauncherInboundMessage =
 	/** A spawn request that is malformed but can still be answered. */
 	| { readonly type: "spawn.invalid"; readonly clientId: string; readonly requestId: string };
 
-const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-const MAX_SPAWN_CWD_BYTES = 1024;
+export const MAX_REQUEST_ID_CHARS = 64;
+export const MAX_SPAWN_CWD_BYTES = 1024;
+const REQUEST_ID_RE = new RegExp(`^[A-Za-z0-9._:-]{1,${MAX_REQUEST_ID_CHARS}}$`);
 
 export function isValidSpawnCwd(cwd: string): boolean {
 	return cwd.length > 0 && Buffer.byteLength(cwd, "utf8") <= MAX_SPAWN_CWD_BYTES && !cwd.includes("\0");

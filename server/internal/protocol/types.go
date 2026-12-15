@@ -2,7 +2,9 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -260,13 +262,86 @@ func DecodePayload[T any](raw json.RawMessage) (T, error) {
 	return out, nil
 }
 
-// MaxSessionIDLen bounds session ids accepted from agents and clients.
-const MaxSessionIDLen = 128
+// Limits for identifiers and agent-supplied metadata. Every string from a
+// peer is bounded before it enters the hub, logs, or session summaries.
+const (
+	MaxSessionIDLen        = 128
+	MaxClientIDLen         = 128
+	MaxSessionNameLen      = 256
+	MaxHostLen             = 253
+	MaxCwdLen              = 1024
+	MaxBranchLen           = 256
+	MaxModelLen            = 256
+	MaxModelRefLen         = 512
+	MaxThinkingLevelLen    = 32
+	MaxExtensionVersionLen = 64
+	MaxStateLen            = 32
+	MaxRunningToolLen      = 128
+)
 
 // ValidSessionID reports whether id is a non-empty session id of at most
 // MaxSessionIDLen ASCII letters, digits, '.', '_', ':' or '-'. pi uses UUIDs.
 func ValidSessionID(id string) bool {
 	return validID(id, MaxSessionIDLen)
+}
+
+// ValidClientID reports whether id is a 1..MaxClientIDLen client id using the
+// same charset as session ids. Browser tabs derive their id from their cookie.
+func ValidClientID(id string) bool {
+	return validID(id, MaxClientIDLen)
+}
+
+func validMetadata(value string, max int) bool {
+	return len(value) <= max && !strings.ContainsRune(value, 0)
+}
+
+// Validate checks the shape and bounds of an agent.hello payload.
+func (p AgentHelloPayload) Validate() error {
+	if !ValidSessionID(p.SessionID) {
+		return errors.New("invalid sessionId")
+	}
+	for _, check := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"sessionName", p.SessionName, MaxSessionNameLen},
+		{"host", p.Host, MaxHostLen},
+		{"cwd", p.Cwd, MaxCwdLen},
+		{"branch", p.Branch, MaxBranchLen},
+		{"model", p.Model, MaxModelLen},
+		{"modelRef", p.ModelRef, MaxModelRefLen},
+		{"thinkingLevel", p.ThinkingLevel, MaxThinkingLevelLen},
+		{"extensionVersion", p.ExtensionVersion, MaxExtensionVersionLen},
+		{"state", p.State, MaxStateLen},
+	} {
+		if !validMetadata(check.value, check.max) {
+			return fmt.Errorf("invalid %s", check.name)
+		}
+	}
+	return nil
+}
+
+// Validate checks the shape and bounds of a session.state payload.
+func (p SessionStatePayload) Validate() error {
+	for _, check := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"state", p.State, MaxStateLen},
+		{"sessionName", p.SessionName, MaxSessionNameLen},
+		{"branch", p.Branch, MaxBranchLen},
+		{"model", p.Model, MaxModelLen},
+		{"modelRef", p.ModelRef, MaxModelRefLen},
+		{"thinkingLevel", p.ThinkingLevel, MaxThinkingLevelLen},
+		{"runningTool", p.RunningTool, MaxRunningToolLen},
+	} {
+		if !validMetadata(check.value, check.max) {
+			return fmt.Errorf("invalid %s", check.name)
+		}
+	}
+	return nil
 }
 
 func validID(id string, maxLen int) bool {

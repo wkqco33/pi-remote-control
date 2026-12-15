@@ -126,7 +126,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.remoteIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.limiter.allow(rateLimitKey(ip, "sessions")) {
 		s.rateLimited.Add(1)
 		s.logger.Warn("sessions api rate limited", "remoteAddr", ip)
 		w.Header().Set("Retry-After", "60")
@@ -135,12 +135,12 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	if !tokenMatchesAny(s.tokens(), extractBearerToken(r), s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
-		s.limiter.recordFailure(ip)
+		s.limiter.recordFailure(rateLimitKey(ip, "sessions"))
 		s.logger.Warn("sessions api unauthorized", "remoteAddr", ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	s.limiter.reset(ip)
+	s.limiter.reset(rateLimitKey(ip, "sessions"))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessions": s.hub.ListSessions(),
 	})

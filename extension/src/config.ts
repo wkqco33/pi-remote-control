@@ -24,6 +24,10 @@ export interface RemoteControlConfig {
 	readonly reconnectMaxMs: number;
 }
 
+/** Per-image decoded bytes. 4 images at 1.5 MiB stay under the relay's 10 MiB default. */
+export const DEFAULT_MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
+export const DEFAULT_MAX_IMAGES = 4;
+
 export const DEFAULT_REMOTE_CONFIG: RemoteControlConfig = {
 	serverUrl: "ws://127.0.0.1:8787/ws/agent",
 	tokenEnv: "PI_REMOTE_SERVER_TOKEN",
@@ -35,8 +39,8 @@ export const DEFAULT_REMOTE_CONFIG: RemoteControlConfig = {
 	remoteToolApproval: "off",
 	approvalTimeoutMs: 60_000,
 	remoteUpdate: "off",
-	maxImageBytes: 8 * 1024 * 1024,
-	maxImages: 4,
+	maxImageBytes: DEFAULT_MAX_IMAGE_BYTES,
+	maxImages: DEFAULT_MAX_IMAGES,
 	reconnectBaseMs: 1_000,
 	reconnectMaxMs: 30_000,
 };
@@ -149,7 +153,7 @@ export function expandHomePath(filePath: string, homeDir: string): string {
 	return trimmed;
 }
 
-export function parseTokenFileContent(raw: string): string {
+export function parseTokenFileContent(raw: string, warnings?: string[]): string {
 	const trimmed = raw.trim();
 	if (!trimmed) return "";
 	if (trimmed.startsWith("{")) {
@@ -166,7 +170,8 @@ export function parseTokenFileContent(raw: string): string {
 			}
 			return "";
 		} catch {
-			return trimmed;
+			warnings?.push("tokenFile contains malformed JSON; ignoring it");
+			return "";
 		}
 	}
 	return trimmed;

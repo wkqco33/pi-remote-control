@@ -160,6 +160,11 @@ func (c Config) Validate() error {
 	if err := c.validatePreviousTokens(); err != nil {
 		return err
 	}
+	for _, origin := range c.AllowedOrigins {
+		if origin == "*" && !c.DevNoAuth {
+			return errors.New("allowed-origins wildcard \"*\" requires --dev-no-auth")
+		}
+	}
 	if c.DevNoAuth {
 		host, _, err := net.SplitHostPort(c.Addr)
 		if err != nil {

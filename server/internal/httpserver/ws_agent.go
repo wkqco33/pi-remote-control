@@ -35,7 +35,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hello, err := protocol.DecodePayload[protocol.AgentHelloPayload](helloEnv.Payload)
-	if err != nil || !protocol.ValidSessionID(hello.SessionID) {
+	if err == nil {
+		err = hello.Validate()
+	}
+	if err != nil {
 		s.logger.Warn("agent hello payload invalid", "remoteAddr", ip, "error", errString(err))
 		s.sendWSError(conn, "", "invalid_hello", "invalid agent.hello payload")
 		return
@@ -56,18 +59,18 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	}
 	if !tokenMatchesAny(s.tokens(), hello.ServerToken, s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
-		s.limiter.recordFailure(ip)
-		s.logger.Warn("agent auth failed", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
+		s.limiter.recordFailure(rateLimitKey(ip, "ws-agent"))
+		s.logger.Warn("agent auth failed", "sessionId", hello.SessionID, "host", clipLog(hello.Host, maxLoggedID), "remoteAddr", ip)
 		s.sendWSError(conn, hello.SessionID, "unauthorized", "invalid server token")
 		return
 	}
-	s.limiter.reset(ip)
+	s.limiter.reset(rateLimitKey(ip, "ws-agent"))
 	release()
 	_ = conn.SetReadDeadline(time.Time{})
 
 	peer := s.newPeer(conn, "agent", hello.SessionID, agentQueueSize)
 	gen := s.hub.RegisterAgent(hello, peer.enqueue)
-	s.logger.Info("agent connected", "sessionId", hello.SessionID, "host", hello.Host, "remoteAddr", ip)
+	s.logger.Info("agent connected", "sessionId", hello.SessionID, "host", clipLog(hello.Host, maxLoggedID), "remoteAddr", ip)
 	s.registerPeer(peer)
 	defer func() {
 		s.unregisterPeer(peer)

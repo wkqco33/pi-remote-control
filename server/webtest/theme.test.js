@@ -7,7 +7,7 @@ const { join } = require("node:path");
 const { load } = require("./harness.js");
 
 const theme = () => load("theme.js").window.PiTheme;
-const css = readFileSync(join(__dirname, "..", "internal", "httpserver", "static", "styles.css"), "utf8");
+const css = readFileSync(join(__dirname, "..", "internal", "httpserver", "static", "themes.css"), "utf8");
 
 test("resolve maps system to the OS scheme and keeps explicit themes", () => {
   const { resolve, normalize } = theme();
@@ -41,7 +41,7 @@ test("render lists every theme and selects the choice", () => {
   assert.equal(select.value, "github-dark");
 });
 
-// --- WCAG contrast of the theme tokens in styles.css ---
+// --- WCAG contrast of the theme tokens in themes.css ---
 
 function tokenBlock(selector) {
   const start = css.indexOf(selector + " {");

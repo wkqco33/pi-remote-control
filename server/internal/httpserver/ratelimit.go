@@ -11,6 +11,12 @@ const (
 	maxLimiterEntries        = 4096
 )
 
+// rateLimitKey scopes a failure budget to one remote IP and endpoint pair so a
+// successful login or a noisy endpoint cannot reset failures for another one.
+func rateLimitKey(ip, scope string) string {
+	return scope + "|" + ip
+}
+
 type failureBucket struct {
 	count   int
 	resetAt time.Time
@@ -67,16 +73,11 @@ func (l *authLimiter) recordFailure(ip string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.buckets) >= maxLimiterEntries {
-		for k, v := range l.buckets {
-			if now.After(v.resetAt) {
-				delete(l.buckets, k)
-			}
-		}
+	b, exists := l.buckets[ip]
+	if !exists && len(l.buckets) >= maxLimiterEntries {
+		l.pruneLocked(now)
 	}
-
-	b, ok := l.buckets[ip]
-	if !ok || now.After(b.resetAt) {
+	if !exists || now.After(b.resetAt) {
 		b = failureBucket{count: 1, resetAt: now.Add(l.window)}
 		l.buckets[ip] = b
 		return b.count
@@ -84,6 +85,30 @@ func (l *authLimiter) recordFailure(ip string) int {
 	b.count++
 	l.buckets[ip] = b
 	return b.count
+}
+
+// pruneLocked drops expired buckets, then the oldest live one if the table is
+// still full, so spoofed addresses cannot grow it without bound.
+func (l *authLimiter) pruneLocked(now time.Time) {
+	for k, v := range l.buckets {
+		if now.After(v.resetAt) {
+			delete(l.buckets, k)
+		}
+	}
+	if len(l.buckets) < maxLimiterEntries {
+		return
+	}
+	var oldestKey string
+	var oldest time.Time
+	for k, v := range l.buckets {
+		if oldestKey == "" || v.resetAt.Before(oldest) {
+			oldestKey = k
+			oldest = v.resetAt
+		}
+	}
+	if oldestKey != "" {
+		delete(l.buckets, oldestKey)
+	}
 }
 
 func (l *authLimiter) reset(ip string) {

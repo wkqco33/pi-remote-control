@@ -1,0 +1,31 @@
+{
+  "protocolVersion": 1,
+  "replaceReasons": ["new", "resume", "fork"],
+  "clientCommandTypes": [
+    "approval.mode",
+    "approval.response",
+    "commands.request",
+    "digest.request",
+    "pair.submit",
+    "prompt.send",
+    "turn.abort",
+    "session.spawn"
+  ],
+  "maxSessionIdLen": 128,
+  "maxClientIdLen": 128,
+  "maxRequestIdLen": 64,
+  "maxSpawnCwdBytes": 1024,
+  "maxSessionNameLen": 256,
+  "maxHostLen": 253,
+  "maxCwdLen": 1024,
+  "maxBranchLen": 256,
+  "maxModelLen": 256,
+  "maxModelRefLen": 512,
+  "maxThinkingLevelLen": 32,
+  "maxExtensionVersionLen": 64,
+  "maxStateLen": 32,
+  "maxRunningToolLen": 128,
+  "defaultMaxMessageBytes": 10485760,
+  "defaultMaxImageBytes": 1572864,
+  "defaultMaxImages": 4
+}

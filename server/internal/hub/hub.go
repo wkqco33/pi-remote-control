@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"encoding/json"
 	"sort"
 	"sync"
 	"time"
@@ -18,6 +17,8 @@ type agentEntry struct {
 	summary protocol.SessionSummary
 	ring    *RingBuffer
 	send    SendFunc
+	// paired holds the client ids the agent reported as paired for this session.
+	paired map[string]struct{}
 }
 
 type clientEntry struct {
@@ -38,6 +39,7 @@ type Hub struct {
 	onAgentReplace func(sessionID string)
 	launchers      map[string]*launcherEntry
 	spawnTimes     map[string][]time.Time
+	pairTimes      map[string][]time.Time
 	now            func() time.Time
 }
 
@@ -53,6 +55,7 @@ func New(ringSize int, ringBytes int64) *Hub {
 
 		launchers:  make(map[string]*launcherEntry),
 		spawnTimes: make(map[string][]time.Time),
+		pairTimes:  make(map[string][]time.Time),
 		now:        time.Now,
 	}
 }
@@ -78,9 +81,10 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 	}
 
 	h.agents[hello.SessionID] = &agentEntry{
-		gen:  gen,
-		ring: ring,
-		send: send,
+		gen:    gen,
+		ring:   ring,
+		send:   send,
+		paired: make(map[string]struct{}),
 		summary: protocol.SessionSummary{
 			SessionID:        hello.SessionID,
 			SessionName:      hello.SessionName,
@@ -98,9 +102,8 @@ func (h *Hub) RegisterAgent(hello protocol.AgentHelloPayload, send SendFunc) uin
 			LastSeq:          ring.LastSeq(),
 		},
 	}
-	sessions := h.listSessionsLocked()
 	clients := h.snapshotClientsLocked()
-	h.broadcastSessionsUpdate(clients, sessions)
+	h.broadcastSessionsUpdate(clients)
 	h.broadcastSessionReplaced(clients, hello)
 	h.mu.Unlock()
 	if exists && h.onAgentReplace != nil {
@@ -125,7 +128,6 @@ func (h *Hub) UnregisterAgent(sessionID string, gen uint64, reason string) {
 		return
 	}
 	delete(h.agents, sessionID)
-	sessions := h.listSessionsLocked()
 	subs := h.subscribedClientsLocked(sessionID)
 	allClients := h.snapshotClientsLocked()
 
@@ -137,7 +139,7 @@ func (h *Hub) UnregisterAgent(sessionID string, gen uint64, reason string) {
 			c.send(env)
 		}
 	}
-	h.broadcastSessionsUpdate(allClients, sessions)
+	h.broadcastSessionsUpdate(allClients)
 	h.mu.Unlock()
 }
 
@@ -175,174 +177,6 @@ func (h *Hub) UnregisterClient(clientID string, gen uint64) {
 	// The spawn window outlives the connection so reconnecting does not reset it.
 }
 
-// Subscribe attaches a client to a session and restores history and pairing state.
-func (h *Hub) Subscribe(clientID string, sessionID string, lastSeq uint64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	client, ok := h.clients[clientID]
-	if !ok {
-		return
-	}
-	client.subscriptions[sessionID] = struct{}{}
-	agent := h.agents[sessionID]
-
-	if agent == nil {
-		if env, err := protocol.NewEnvelope(protocol.TypeSessionOffline, sessionID, protocol.SessionOfflinePayload{
-			SessionID: sessionID,
-			Reason:    "session not connected",
-		}); err == nil {
-			client.send(env)
-		}
-		return
-	}
-
-	request := protocol.HistoryRequestPayload{ClientID: clientID}
-	if lastSeq > 0 && lastSeq <= agent.summary.LastSeq {
-		replay, truncated := agent.ring.Since(lastSeq)
-		if !truncated {
-			request.PairStatusOnly = true
-			for _, item := range replay {
-				if !client.send(item) {
-					request.PairStatusOnly = false
-					break
-				}
-			}
-		}
-	}
-	if req, err := protocol.NewEnvelope(protocol.TypeHistoryRequest, sessionID, request); err == nil {
-		req.ClientID = clientID
-		agent.send(req)
-	}
-}
-
-// Unsubscribe detaches a client from a session.
-func (h *Hub) Unsubscribe(clientID string, sessionID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if client, ok := h.clients[clientID]; ok {
-		delete(client.subscriptions, sessionID)
-	}
-}
-
-// HandleAgentEvent processes an inbound envelope from the active agent connection.
-func (h *Hub) HandleAgentEvent(sessionID string, gen uint64, env protocol.Envelope) {
-	env.SessionID = sessionID
-	if env.TS == 0 {
-		env.TS = time.Now().UnixMilli()
-	}
-
-	h.mu.Lock()
-	agent, ok := h.agents[sessionID]
-	if !ok || agent.gen != gen {
-		h.mu.Unlock()
-		return
-	}
-
-	var updateSessions []protocol.SessionSummary
-	var allClients []*clientEntry
-	if env.Type == protocol.TypeSessionState {
-		if st, err := protocol.DecodePayload[protocol.SessionStatePayload](env.Payload); err == nil {
-			if st.State != "" {
-				agent.summary.State = st.State
-			}
-			if st.SessionName != "" {
-				agent.summary.SessionName = st.SessionName
-			}
-			if st.Branch != "" {
-				agent.summary.Branch = st.Branch
-			}
-			if st.Model != "" {
-				agent.summary.Model = st.Model
-			}
-			if st.ModelRef != "" {
-				agent.summary.ModelRef = st.ModelRef
-			}
-			if st.ThinkingLevel != "" {
-				agent.summary.ThinkingLevel = st.ThinkingLevel
-			}
-			if st.ContextUsage != nil {
-				agent.summary.ContextUsage = st.ContextUsage
-			}
-			agent.summary.RunningTool = st.RunningTool
-			if st.AutoApprove != nil {
-				agent.summary.AutoApprove = st.AutoApprove
-			}
-			updateSessions = h.listSessionsLocked()
-			allClients = h.snapshotClientsLocked()
-		}
-	}
-
-	// Pairing events and command catalogs are private to a subscribed client and have no replay sequence.
-	switch env.Type {
-	case protocol.TypePairRequired, protocol.TypePairStatus, protocol.TypePairResult, protocol.TypeCommandsSnapshot:
-		target := h.clients[env.ClientID]
-		if target != nil {
-			if _, subscribed := target.subscriptions[sessionID]; subscribed {
-				env.Seq = 0
-				target.send(env)
-			}
-		}
-		h.mu.Unlock()
-		return
-	case protocol.TypeHistorySnapshot:
-		if env.ClientID == "" {
-			break
-		}
-		if target := h.clients[env.ClientID]; target != nil {
-			if _, subscribed := target.subscriptions[sessionID]; subscribed {
-				// A fresh snapshot replaces any older timeline or replay cursor.
-				env.Seq = agent.summary.LastSeq
-				target.send(env)
-			}
-		}
-		h.mu.Unlock()
-		return
-	}
-
-	sequenced := agent.ring.Push(env)
-	agent.summary.LastSeq = sequenced.Seq
-	// Enqueue under the replay lock so a subscriber sees each event as
-	// either replay or live delivery.
-	for _, c := range h.subscribedClientsLocked(sessionID) {
-		c.send(sequenced)
-	}
-	if updateSessions != nil {
-		h.broadcastSessionsUpdate(allClients, updateSessions)
-	}
-	h.mu.Unlock()
-}
-
-// HandleClientCommand routes an inbound command from a client to the target agent.
-func (h *Hub) HandleClientCommand(clientID string, env protocol.Envelope) {
-	sessionID := env.SessionID
-	if sessionID == "" {
-		sessionID = extractSessionID(env.Payload)
-	}
-	if sessionID == "" {
-		h.sendErrorToClient(clientID, "", "missing_session", "sessionId is required")
-		return
-	}
-
-	h.mu.RLock()
-	agent := h.agents[sessionID]
-	h.mu.RUnlock()
-
-	if agent == nil {
-		h.sendErrorToClient(clientID, sessionID, "session_offline", "target pi session is not connected")
-		return
-	}
-
-	env.SessionID = sessionID
-	env.ClientID = clientID
-	if env.TS == 0 {
-		env.TS = time.Now().UnixMilli()
-	}
-	if !agent.send(env) {
-		h.sendErrorToClient(clientID, sessionID, "agent_busy", "target pi session is temporarily busy")
-	}
-}
-
 // ClientCount returns the number of currently connected clients.
 func (h *Hub) ClientCount() int {
 	h.mu.RLock()
@@ -360,15 +194,41 @@ func (h *Hub) ListSessions() []protocol.SessionSummary {
 func (h *Hub) listSessionsLocked() []protocol.SessionSummary {
 	out := make([]protocol.SessionSummary, 0, len(h.agents))
 	for _, a := range h.agents {
-		out = append(out, a.summary)
+		out = append(out, publicSessionSummary(a.summary))
 	}
+	sortSessionSummaries(out)
+	return out
+}
+
+// sessionsForClientLocked keeps RunningTool only for sessions the client is subscribed to and may receive.
+func (h *Hub) sessionsForClientLocked(clientID string) []protocol.SessionSummary {
+	client := h.clients[clientID]
+	out := make([]protocol.SessionSummary, 0, len(h.agents))
+	for _, a := range h.agents {
+		summary := publicSessionSummary(a.summary)
+		if client != nil {
+			if _, subscribed := client.subscriptions[a.summary.SessionID]; subscribed && h.clientMayReceiveLocked(a, clientID) {
+				summary.RunningTool = a.summary.RunningTool
+			}
+		}
+		out = append(out, summary)
+	}
+	sortSessionSummaries(out)
+	return out
+}
+
+func publicSessionSummary(summary protocol.SessionSummary) protocol.SessionSummary {
+	summary.RunningTool = ""
+	return summary
+}
+
+func sortSessionSummaries(out []protocol.SessionSummary) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ConnectedAt != out[j].ConnectedAt {
 			return out[i].ConnectedAt < out[j].ConnectedAt
 		}
 		return out[i].SessionID < out[j].SessionID
 	})
-	return out
 }
 
 func (h *Hub) snapshotClientsLocked() []*clientEntry {
@@ -389,17 +249,17 @@ func (h *Hub) subscribedClientsLocked(sessionID string) []*clientEntry {
 	return out
 }
 
-func (h *Hub) broadcastSessionsUpdate(clients []*clientEntry, sessions []protocol.SessionSummary) {
+func (h *Hub) broadcastSessionsUpdate(clients []*clientEntry) {
 	if len(clients) == 0 {
 		return
 	}
-	env, err := protocol.NewEnvelope(protocol.TypeSessionsUpdate, "", protocol.SessionsUpdatePayload{
-		Sessions: sessions,
-	})
-	if err != nil {
-		return
-	}
 	for _, c := range clients {
+		env, err := protocol.NewEnvelope(protocol.TypeSessionsUpdate, "", protocol.SessionsUpdatePayload{
+			Sessions: h.sessionsForClientLocked(c.id),
+		})
+		if err != nil {
+			return
+		}
 		c.send(env)
 	}
 }
@@ -421,32 +281,4 @@ func (h *Hub) broadcastSessionReplaced(clients []*clientEntry, hello protocol.Ag
 	for _, c := range clients {
 		c.send(env)
 	}
-}
-
-func (h *Hub) sendErrorToClient(clientID string, sessionID string, code string, message string) {
-	h.mu.RLock()
-	c := h.clients[clientID]
-	h.mu.RUnlock()
-	if c == nil {
-		return
-	}
-	if env, err := protocol.NewEnvelope(protocol.TypeError, sessionID, protocol.ErrorPayload{
-		Code:    code,
-		Message: message,
-	}); err == nil {
-		c.send(env)
-	}
-}
-
-func extractSessionID(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var obj struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return ""
-	}
-	return obj.SessionID
 }

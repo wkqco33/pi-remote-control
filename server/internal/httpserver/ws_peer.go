@@ -23,7 +23,15 @@ func (s *Server) upgrader() websocket.Upgrader {
 			}
 			if len(s.cfg.AllowedOrigins) > 0 {
 				for _, allowed := range s.cfg.AllowedOrigins {
-					if allowed == "*" || strings.EqualFold(allowed, origin) {
+					if allowed == "*" {
+						// Wildcard is a development-only escape hatch; config
+						// validation rejects it unless DevNoAuth is set.
+						if s.cfg.DevNoAuth {
+							return true
+						}
+						continue
+					}
+					if strings.EqualFold(allowed, origin) {
 						return true
 					}
 				}
@@ -47,7 +55,7 @@ func (s *Server) admitWS(w http.ResponseWriter, ip string, kind string) (release
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "server shutting down"})
 		return nil, false
 	}
-	if !s.limiter.allow(ip) {
+	if !s.limiter.allow(rateLimitKey(ip, "ws-"+kind)) {
 		s.rateLimited.Add(1)
 		s.logger.Warn("websocket rate limited", "kind", kind, "remoteAddr", ip)
 		w.Header().Set("Retry-After", "60")

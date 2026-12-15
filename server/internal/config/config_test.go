@@ -227,3 +227,15 @@ func TestPreviousTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestWildcardAllowedOriginsRequiresDevNoAuth(t *testing.T) {
+	if _, err := Load(nil, envMap(map[string]string{
+		"PI_REMOTE_SERVER_TOKEN":    "secret",
+		"PI_REMOTE_ALLOWED_ORIGINS": "*",
+	})); err == nil || !strings.Contains(err.Error(), "dev-no-auth") {
+		t.Fatalf("expected wildcard rejection, got %v", err)
+	}
+	if _, err := Load([]string{"--dev-no-auth", "--allowed-origins", "*"}, envMap(nil)); err != nil {
+		t.Fatalf("dev-no-auth should allow wildcard origins: %v", err)
+	}
+}

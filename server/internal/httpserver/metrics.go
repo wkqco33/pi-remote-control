@@ -22,7 +22,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.remoteIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.limiter.allow(rateLimitKey(ip, "metrics")) {
 		s.rateLimited.Add(1)
 		s.logger.Warn("metrics rate limited", "remoteAddr", ip)
 		w.Header().Set("Retry-After", "60")
@@ -31,12 +31,12 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	if !tokenMatchesAny(s.tokens(), extractBearerToken(r), s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
-		s.limiter.recordFailure(ip)
+		s.limiter.recordFailure(rateLimitKey(ip, "metrics"))
 		s.logger.Warn("metrics unauthorized", "remoteAddr", ip)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	s.limiter.reset(ip)
+	s.limiter.reset(rateLimitKey(ip, "metrics"))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	s.writeMetrics(w)
 }

@@ -58,12 +58,45 @@
   const launcher = window.PiLauncherPanel.create({ send: (env) => client.send(env) });
   const sidebar = window.PiSidebar.create({ blocked: () => authDialog.open });
   const attachments = window.PiAttachments.create({ input: fileInput, current: () => active, canAttach: controllable });
-  const pairing = window.PiPairingPanel.create({ client, current: () => active, send: sendTo, onChange: renderBanners });
+  const pairing = window.PiPairingPanel.create({ client, current: () => active, send: sendTo, onChange: () => renderBanners() });
   const updateAuth = window.PiBrowserAuth({
     connect: () => client.connect(),
     signedOut: resetWorkspace,
     status: () => connection,
   });
+  const renderer = window.PiAppRender.create({
+    getSessions: () => sessions,
+    getActive: () => active,
+    getConnection: () => connection,
+    controllable,
+    sendTo,
+    onSelectSession: selectSession,
+    client,
+    sessionView,
+    sessionList,
+    approvals,
+    notifier,
+    pairing,
+    newSessionConfirm,
+    timeline,
+    prompt,
+    fileInput,
+    mode,
+    modelSelect,
+    thinkingSelect,
+  });
+  const {
+    renderSessions,
+    renderHeader,
+    renderControls,
+    renderNewSession,
+    renderModel,
+    renderEmptyState,
+    renderActive,
+    renderApprovalBanner,
+    renderBanners,
+    renderDigest,
+  } = renderer;
 
   function updateConnection(status) {
     connection = status;
@@ -78,18 +111,6 @@
     updateAuth(status);
     renderSessions();
     renderActive();
-  }
-
-  function renderSessions() {
-    label("session-count", sessions.length);
-    sessionList.render(byId("session-list"), {
-      sessions: sessionList.filter(sessions, byId("session-filter").value),
-      activeId: active?.id,
-      emptyMessage: connection === "connected" ?
-        (sessions.length ? "No matching sessions." : "No sessions online.") :
-        sessionView.connectionHint(connection),
-      onSelect: selectSession,
-    });
   }
 
   function updateSessions(next) {
@@ -148,128 +169,9 @@
     return sessionView.isControllable(view, client.ready);
   }
 
-  function renderMetaChip(text, extraClass) {
-    const chip = document.createElement("span");
-    chip.className = extraClass ? `meta-chip ${extraClass}` : "meta-chip";
-    chip.textContent = text;
-    return chip;
-  }
-
-  function renderHeader() {
-    const summary = active?.summary;
-    const title = summary && sessionList.title(summary);
-    const subText = summary ? sessionView.subtitle(summary) : "Running pi sessions appear in the sidebar.";
-    const subEl = byId("active-session-sub");
-    label("active-session-title", title || (active ? "Session offline" : "No session selected"));
-    subEl.title = subText;
-    if (!summary) {
-      subEl.textContent = subText;
-      return;
-    }
-    const items = [];
-    if (summary.branch) items.push(renderMetaChip(summary.branch));
-    if (summary.runningTool) items.push(renderMetaChip(summary.runningTool, "meta-chip-tool"));
-    const secondary = [
-      summary.host,
-      summary.cwd,
-      summary.extensionVersion && `ext ${summary.extensionVersion}`,
-    ].filter(Boolean).join(" · ");
-    if (secondary) {
-      const path = document.createElement("span");
-      path.className = "meta-path";
-      path.textContent = secondary;
-      items.push(path);
-    }
-    if (items.length === 0) {
-      subEl.textContent = subText;
-      return;
-    }
-    subEl.replaceChildren(...items);
-  }
-
-  function renderControls() {
-    const enabled = controllable(active);
-    for (const control of [prompt, fileInput, mode]) control.disabled = !enabled;
-    const autoButton = byId("btn-auto-approve");
-    const autoOn = approvals.isAuto(active);
-    autoButton.setAttribute("aria-pressed", String(autoOn));
-    autoButton.classList.toggle("is-active", autoOn);
-    autoButton.textContent = autoOn ? "Auto-approve: On" : "Auto-approve: Off";
-    autoButton.disabled = !enabled;
-    byId("btn-send").disabled = !enabled;
-    byId("btn-digest").disabled = !enabled;
-    byId("btn-abort").disabled = !enabled || active.summary.state !== "busy";
-    renderNewSession(enabled);
-    renderModel(enabled);
-  }
-
-  function renderNewSession(enabled) {
-    const button = byId("btn-new-session");
-    const armed = window.PiNewSession.isArmed(newSessionConfirm, Date.now());
-    button.hidden = !window.PiNewSession.supported(active);
-    button.disabled = !enabled || !window.PiNewSession.enabled(active, enabled);
-    button.classList.toggle("btn-danger", armed);
-    button.textContent = window.PiNewSession.label(armed);
-  }
-
   function disarmNewSession() {
     clearTimeout(newSessionTimer);
     window.PiNewSession.reset(newSessionConfirm);
-  }
-
-  function renderModel(enabled = controllable(active)) {
-    if (enabled && !active.catalog && !active.catalogRequested) {
-      active.catalogRequested = Boolean(sendTo(active, "commands.request"));
-    }
-    window.PiModelPicker.render(modelSelect, active, enabled);
-    window.PiThinkingPicker.render(thinkingSelect, active, enabled);
-    window.PiContextUsage.render(byId("context-badge"), active?.summary);
-  }
-
-  function renderEmptyState() {
-    const empty = !active?.thread.hasChildNodes();
-    hide("empty-state", !empty);
-    hide("timeline", empty);
-    if (!empty) return;
-    const { title, description } = sessionView.emptyState({ ready: client.ready, connection, view: active });
-    label("empty-title", title);
-    label("empty-description", description);
-  }
-
-  function renderActive() {
-    renderHeader();
-    renderControls();
-    renderEmptyState();
-    renderBanners();
-    hide("digest-panel", !active?.digestOpen);
-    if (active?.digestOpen && byId("digest-body").dataset.sessionId !== active.id) renderDigest();
-  }
-
-  function renderApprovalBanner() {
-    const approval = controllable(active) && !approvals.isAuto(active) && approvals.current(active);
-    const seconds = approval ? Math.ceil((approval.expiresAt - Date.now()) / 1000) : 0;
-    hide("approval-banner", seconds <= 0);
-    hide("approval-shared", seconds <= 0 || approval.shared !== true);
-    const command = seconds > 0 && typeof approval.command === "string" ? approval.command : "";
-    hide("approval-command", !command);
-    label("approval-command", command);
-    if (seconds > 0) {
-      label("approval-tool-name", approval.toolName || "Tool");
-      label("approval-countdown", `(${seconds}s)`);
-    }
-  }
-
-  // Banners also run on a timer because codes and approvals expire.
-  function renderBanners() {
-    notifier.refresh();
-    pairing.render();
-    renderApprovalBanner();
-  }
-
-  function renderDigest() {
-    const body = byId("digest-body");
-    body.dataset.sessionId = active?.id || "";
-    body.innerHTML = window.PiMarkdown.render(active?.digest);
   }
 
   function handleEnvelope(env) {

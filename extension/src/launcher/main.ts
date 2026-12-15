@@ -52,7 +52,9 @@ export async function main(argv: readonly string[]): Promise<number> {
 	const { config } = loaded;
 	for (const warning of loaded.warnings) logger.warn(warning, { path: loaded.path });
 
-	const token = await resolveLauncherToken(config);
+	const tokenWarnings: string[] = [];
+	const token = await resolveLauncherToken(config, process.env, tokenWarnings);
+	for (const warning of tokenWarnings) logger.warn(warning);
 	if (!token) {
 		logger.error("relay token not found", { tokenEnv: config.tokenEnv, tokenFile: config.tokenFile });
 		return 1;

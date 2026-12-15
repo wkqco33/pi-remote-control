@@ -18,7 +18,6 @@ func TestBrowserAuthLoginAndLogout(t *testing.T) {
 	const dummyRelayToken = "test-relay-credential"
 	cfg := config.Config{
 		ServerToken:     dummyRelayToken,
-		AllowedOrigins:  []string{"*"},
 		MaxMessageBytes: 4096,
 		AuthTimeout:     2 * time.Second,
 		PingInterval:    10 * time.Second,
@@ -110,7 +109,12 @@ func TestBrowserAuthLoginAndLogout(t *testing.T) {
 	if !strings.HasPrefix(browserID, "browser-") || connect(ts.URL, protocol.TypeClientWelcome) != browserID {
 		t.Fatal("expected stable identity derived from the browser cookie")
 	}
-	connect("https://another.example", protocol.TypeError)
+	// Cross-origin WebSocket upgrades are rejected before authentication.
+	crossHeaders := http.Header{}
+	crossHeaders.Set("Origin", "https://another.example")
+	if _, resp, err := dialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+browserAuthPath, crossHeaders); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin websocket dial accepted or wrong status: %v %v", err, resp)
+	}
 	connect("", protocol.TypeError)
 	authRequest(http.MethodDelete, "https://another.example", "", http.StatusForbidden)
 	connect(ts.URL, protocol.TypeClientWelcome)

@@ -115,6 +115,19 @@ describe("token and file loading", () => {
 		expect(await resolveLauncherToken({ tokenEnv: "T", tokenFile: json }, {})).toBe("json-token");
 		expect(await resolveLauncherToken({ tokenEnv: "T", tokenFile: join(dir, "missing") }, {})).toBe("");
 		expect(await resolveLauncherToken({ tokenEnv: "T" }, {})).toBe("");
+
+		const broken = join(dir, "broken.json");
+		await writeFile(broken, '{"token":');
+		const warnings: string[] = [];
+		expect(await resolveLauncherToken({ tokenEnv: "T", tokenFile: broken }, {}, warnings)).toBe("");
+		expect(warnings.join(" ")).toContain("malformed JSON");
+		if (process.platform !== "win32") {
+			const loose = join(dir, "loose");
+			await writeFile(loose, "file-token", { mode: 0o644 });
+			const modeWarnings: string[] = [];
+			expect(await resolveLauncherToken({ tokenEnv: "T", tokenFile: loose }, {}, modeWarnings)).toBe("file-token");
+			expect(modeWarnings.join(" ")).toContain("0600");
+		}
 	});
 
 	it("loads the config file named by PI_REMOTE_LAUNCHER_CONFIG and reports problems", async () => {

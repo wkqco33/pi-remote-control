@@ -38,7 +38,7 @@ func (s *Server) auditClientCommand(clientID, remoteAddr string, env protocol.En
 	if !protocol.ValidSessionID(sessionID) {
 		sessionID = ""
 	}
-	attrs := []any{"clientId", clientID, "sessionId", sessionID, "type", env.Type, "remoteAddr", remoteAddr}
+	attrs := []any{"clientId", clipLog(clientID, maxLoggedID), "sessionId", sessionID, "type", env.Type, "remoteAddr", remoteAddr}
 	switch env.Type {
 	case protocol.TypeApprovalResponse:
 		if p, err := protocol.DecodePayload[protocol.ApprovalResponsePayload](env.Payload); err == nil {

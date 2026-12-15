@@ -130,24 +130,6 @@ func (h *Hub) HandleSpawn(clientID string, env protocol.Envelope) {
 		h.sendSpawnResult(clientID, protocol.SpawnResultPayload{RequestID: req.RequestID, LauncherID: req.LauncherID, OK: boolPtr(false), Code: code, Message: msg})
 	}
 
-	h.mu.Lock()
-	if !h.allowSpawnLocked(clientID, spawnLimit) || !h.allowSpawnLocked(spawnGlobalKey, spawnGlobalLimit) {
-		h.mu.Unlock()
-		fail("rate_limited", "too many spawn requests; try again later")
-		return
-	}
-	l := h.launchers[req.LauncherID]
-	h.mu.Unlock()
-	if l == nil {
-		fail("launcher_offline", "launcher is not connected")
-		return
-	}
-
-	env.ClientID = clientID
-	env.SessionID = ""
-	if env.TS == 0 {
-		env.TS = h.now().UnixMilli()
-	}
 	// Forward what was validated, not the client's bytes: Go and JS disagree on
 	// duplicate and differently-cased keys, so the launcher must see the same values.
 	payload, err := json.Marshal(req)
@@ -155,8 +137,30 @@ func (h *Hub) HandleSpawn(clientID string, env protocol.Envelope) {
 		fail("invalid_request", "invalid session.spawn request")
 		return
 	}
+	env.ClientID = clientID
+	env.SessionID = ""
 	env.Payload = payload
-	if !l.send(env) {
+
+	h.mu.Lock()
+	if !h.allowSpawnLocked(clientID, spawnLimit) || !h.allowSpawnLocked(spawnGlobalKey, spawnGlobalLimit) {
+		h.mu.Unlock()
+		fail("rate_limited", "too many spawn requests; try again later")
+		return
+	}
+	l := h.launchers[req.LauncherID]
+	if l == nil {
+		h.mu.Unlock()
+		fail("launcher_offline", "launcher is not connected")
+		return
+	}
+	if env.TS == 0 {
+		env.TS = h.now().UnixMilli()
+	}
+	// Send while holding the hub lock so a concurrent launcher replacement
+	// cannot leave the spawn queued on a stale connection.
+	sent := l.send(env)
+	h.mu.Unlock()
+	if !sent {
 		fail("launcher_busy", "launcher is temporarily busy")
 	}
 }
@@ -172,19 +176,23 @@ func (h *Hub) allowSpawnLocked(clientID string, limit int) bool {
 			}
 		}
 	}
-	times := h.spawnTimes[clientID]
-	keep := times[:0]
-	for _, t := range times {
-		if t.After(cutoff) {
-			keep = append(keep, t)
-		}
-	}
+	keep := pruneTimes(h.spawnTimes[clientID], cutoff)
 	if len(keep) >= limit {
 		h.spawnTimes[clientID] = keep
 		return false
 	}
 	h.spawnTimes[clientID] = append(keep, now)
 	return true
+}
+
+func pruneTimes(times []time.Time, cutoff time.Time) []time.Time {
+	keep := times[:0]
+	for _, t := range times {
+		if t.After(cutoff) {
+			keep = append(keep, t)
+		}
+	}
+	return keep
 }
 
 // HandleLauncherEvent processes an inbound envelope from an authenticated launcher.
@@ -207,14 +215,14 @@ func (h *Hub) HandleLauncherEvent(launcherID string, env protocol.Envelope) bool
 }
 
 func (h *Hub) sendSpawnResult(clientID string, res protocol.SpawnResultPayload) {
-	h.mu.RLock()
-	c := h.clients[clientID]
-	h.mu.RUnlock()
-	if c == nil {
+	env, err := protocol.NewEnvelope(protocol.TypeSpawnResult, "", res)
+	if err != nil {
 		return
 	}
-	if env, err := protocol.NewEnvelope(protocol.TypeSpawnResult, "", res); err == nil {
-		env.ClientID = clientID
+	env.ClientID = clientID
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if c := h.clients[clientID]; c != nil {
 		c.send(env)
 	}
 }

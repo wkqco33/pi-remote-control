@@ -3,6 +3,7 @@ package hub
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wkqco33/pi-remote-control/server/internal/protocol"
 )
@@ -132,12 +133,22 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	h.HandleAgentEvent("s1", gen, delta)
 	h.HandleAgentEvent("s1", gen, delta)
 	h.HandleAgentEvent("s1", gen, delta)
+	if len(other.list()) != 1 || len(resuming.list()) != 0 {
+		t.Fatal("unpaired clients must not receive live conversation events")
+	}
+	if h.ListSessions()[0].LastSeq != 3 {
+		t.Fatalf("unpaired delivery must still advance the sequence, lastSeq=%d", h.ListSessions()[0].LastSeq)
+	}
+
+	pairedResult, _ := protocol.NewEnvelope(protocol.TypePairResult, "s1", map[string]bool{"ok": true})
+	pairedResult.ClientID = "resume"
+	h.HandleAgentEvent("s1", gen, pairedResult)
 	h.Subscribe("resume", "s1", 1)
 	if !expectHistoryRequest(t, agent, "resume").PairStatusOnly {
 		t.Fatal("resume should request only fresh pairing status after replay")
 	}
 	if msgs := resuming.list(); len(msgs) != 2 || msgs[0].Seq != 2 || msgs[1].Seq != 3 {
-		t.Fatalf("expected incremental replay from sequence 1, got %#v", msgs)
+		t.Fatalf("expected incremental replay from sequence 1 for a paired client, got %#v", msgs)
 	}
 
 	status, _ := protocol.NewEnvelope(protocol.TypePairStatus, "s1", map[string]bool{"paired": true})
@@ -146,11 +157,14 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	if msgs := resuming.list(); len(msgs) != 3 || msgs[2].Type != protocol.TypePairStatus || msgs[2].Seq != 0 {
 		t.Fatalf("expected targeted pairing status, got %#v", msgs)
 	}
-	if msgs := other.list(); len(msgs) != 4 {
+	if msgs := other.list(); len(msgs) != 1 {
 		t.Fatalf("pairing status leaked to another client: %#v", msgs)
 	}
 
 	h.HandleAgentEvent("s1", gen, delta)
+	if msgs := resuming.list(); len(msgs) != 4 || msgs[3].Seq != 4 {
+		t.Fatalf("expected paired live delta at sequence 4, got %#v", msgs)
+	}
 	for _, seq := range []uint64{1, 9} {
 		h.Subscribe("resume", "s1", seq)
 		if expectHistoryRequest(t, agent, "resume").PairStatusOnly {
@@ -160,6 +174,159 @@ func TestHubResumeAndPrivatePairing(t *testing.T) {
 	if msgs := resuming.list(); len(msgs) != 4 {
 		t.Fatalf("unexpected replay with an unusable cursor: %#v", msgs)
 	}
+}
+
+func TestRequirePairingFiltersHistoryReplayAndRealtime(t *testing.T) {
+	h := New(8, 1<<20)
+	agent := &fakePeer{}
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", RequirePairing: true}, agent.send)
+	client := &fakePeer{}
+	h.RegisterClient("unpaired", client.send)
+	h.Subscribe("unpaired", "s1", 0)
+	expectHistoryRequest(t, agent, "unpaired")
+
+	snapshot, _ := protocol.NewEnvelope(protocol.TypeHistorySnapshot, "s1", map[string]any{"items": []any{}, "paired": false})
+	snapshot.ClientID = "unpaired"
+	h.HandleAgentEvent("s1", gen, snapshot)
+	if msgs := client.list(); len(msgs) != 1 || msgs[0].Type != protocol.TypeHistorySnapshot {
+		t.Fatalf("expected targeted snapshot, got %#v", msgs)
+	}
+
+	delta, _ := protocol.NewEnvelope(protocol.TypeStreamDelta, "s1", map[string]string{"kind": "text", "delta": "secret"})
+	digest, _ := protocol.NewEnvelope(protocol.TypeDigestSnapshot, "s1", map[string]string{"markdown": "secret digest"})
+	h.HandleAgentEvent("s1", gen, delta)
+	h.HandleAgentEvent("s1", gen, digest)
+	if msgs := client.list(); len(msgs) != 1 {
+		t.Fatalf("unpaired client received live events: %#v", msgs)
+	}
+
+	paired, _ := protocol.NewEnvelope(protocol.TypePairResult, "s1", map[string]bool{"ok": true})
+	paired.ClientID = "unpaired"
+	h.HandleAgentEvent("s1", gen, paired)
+	h.HandleAgentEvent("s1", gen, delta)
+	msgs := client.list()
+	if len(msgs) != 3 || msgs[2].Type != protocol.TypeStreamDelta || msgs[2].Seq != 3 {
+		t.Fatalf("paired client should receive new live events, got %#v", msgs)
+	}
+
+	revoked, _ := protocol.NewEnvelope(protocol.TypePairRequired, "s1", map[string]any{"reason": "pairing_revoked"})
+	revoked.ClientID = "unpaired"
+	h.HandleAgentEvent("s1", gen, revoked)
+	h.HandleAgentEvent("s1", gen, delta)
+	if msgs := client.list(); len(msgs) != 4 || msgs[3].Type != protocol.TypePairRequired {
+		t.Fatalf("revoked client must not receive later events, got %#v", msgs)
+	}
+
+	h.Subscribe("unpaired", "s1", 3)
+	request := expectHistoryRequest(t, agent, "unpaired")
+	if request.PairStatusOnly {
+		t.Fatal("unpaired resubscribe must request a fresh snapshot, not a replay")
+	}
+	if got := client.list(); len(got) != 4 {
+		t.Fatalf("unpaired client received replay: %#v", got)
+	}
+}
+
+func TestPairSubmitRateLimited(t *testing.T) {
+	h := New(8, 1<<20)
+	agent := &fakePeer{}
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, agent.send)
+	var errs []protocol.ErrorPayload
+	h.RegisterClient("c1", func(env protocol.Envelope) bool {
+		if env.Type == protocol.TypeError {
+			if p, err := protocol.DecodePayload[protocol.ErrorPayload](env.Payload); err == nil {
+				errs = append(errs, p)
+			}
+		}
+		return true
+	})
+	for i := 0; i < pairLimit+1; i++ {
+		env, _ := protocol.NewEnvelope(protocol.TypePairSubmit, "s1", protocol.PairSubmitPayload{Code: "000000"})
+		h.HandleClientCommand("c1", env)
+	}
+	forwards := 0
+	for _, env := range agent.list() {
+		if env.Type == protocol.TypePairSubmit {
+			forwards++
+		}
+	}
+	if forwards != pairLimit {
+		t.Fatalf("pair.submit forwarded %d times, want %d", forwards, pairLimit)
+	}
+	if len(errs) != 1 || errs[0].Code != "rate_limited" {
+		t.Fatalf("expected one rate_limited error, got %#v", errs)
+	}
+}
+
+func TestHandleClientCommandSendsUnderHubLock(t *testing.T) {
+	h := New(8, 1<<20)
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(env protocol.Envelope) bool {
+		if env.Type == protocol.TypePromptSend {
+			close(blocked)
+			<-release
+		}
+		return true
+	})
+	replacementFinished := make(chan struct{})
+	blockedDuringSend := make(chan bool, 1)
+	go func() {
+		<-blocked
+		go func() {
+			h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1"}, func(protocol.Envelope) bool { return true })
+			close(replacementFinished)
+		}()
+		select {
+		case <-replacementFinished:
+			blockedDuringSend <- false
+		case <-time.After(50 * time.Millisecond):
+			blockedDuringSend <- true
+		}
+		close(release)
+	}()
+	env, _ := protocol.NewEnvelope(protocol.TypePromptSend, "s1", protocol.PromptSendPayload{Text: "hi"})
+	h.HandleClientCommand("c1", env)
+	if !<-blockedDuringSend {
+		t.Fatal("agent replacement completed while a command send was in progress")
+	}
+	<-replacementFinished
+}
+
+func TestHandleSpawnSendsUnderHubLock(t *testing.T) {
+	h := New(8, 1<<20)
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	h.RegisterLauncher(protocol.LauncherHelloPayload{LauncherID: "l1", Roots: []string{"/work"}}, func(env protocol.Envelope) bool {
+		if env.Type == protocol.TypeSessionSpawn {
+			close(blocked)
+			<-release
+		}
+		return true
+	}, nil)
+	h.RegisterClient("c1", func(protocol.Envelope) bool { return true })
+	replacementFinished := make(chan struct{})
+	blockedDuringSend := make(chan bool, 1)
+	go func() {
+		<-blocked
+		go func() {
+			h.RegisterLauncher(protocol.LauncherHelloPayload{LauncherID: "l1", Roots: []string{"/work"}}, func(protocol.Envelope) bool { return true }, nil)
+			close(replacementFinished)
+		}()
+		select {
+		case <-replacementFinished:
+			blockedDuringSend <- false
+		case <-time.After(50 * time.Millisecond):
+			blockedDuringSend <- true
+		}
+		close(release)
+	}()
+	env, _ := protocol.NewEnvelope(protocol.TypeSessionSpawn, "", protocol.SessionSpawnPayload{LauncherID: "l1", Cwd: "/work", RequestID: "req-1"})
+	h.HandleSpawn("c1", env)
+	if !<-blockedDuringSend {
+		t.Fatal("launcher replacement completed while a spawn send was in progress")
+	}
+	<-replacementFinished
 }
 
 func TestReplacedAgentEventsDoNotChangeSession(t *testing.T) {
@@ -251,6 +418,68 @@ func TestSessionStatePropagatesModelRef(t *testing.T) {
 	if got := h.ListSessions()[0].ModelRef; got != "acme/large" {
 		t.Fatalf("expected modelRef from session.state, got %q", got)
 	}
+}
+
+func TestRunningToolOnlyReachesPairedSubscribers(t *testing.T) {
+	h := New(8, 1<<20)
+	agentPeer := &fakePeer{}
+	gen := h.RegisterAgent(protocol.AgentHelloPayload{SessionID: "s1", RequirePairing: true}, agentPeer.send)
+	paired, unpaired := &fakePeer{}, &fakePeer{}
+	h.RegisterClient("paired", paired.send)
+	h.RegisterClient("unpaired", unpaired.send)
+	h.Subscribe("paired", "s1", 0)
+	h.Subscribe("unpaired", "s1", 0)
+
+	pairedResult, _ := protocol.NewEnvelope(protocol.TypePairResult, "s1", map[string]bool{"ok": true})
+	pairedResult.ClientID = "paired"
+	h.HandleAgentEvent("s1", gen, pairedResult)
+	pairedBefore := len(paired.list())
+	unpairedBefore := len(unpaired.list())
+
+	state, _ := protocol.NewEnvelope(protocol.TypeSessionState, "s1", protocol.SessionStatePayload{State: "busy", RunningTool: "bash"})
+	h.HandleAgentEvent("s1", gen, state)
+
+	pairedUpdate := lastSessionsUpdate(t, paired.list()[pairedBefore:])
+	if len(pairedUpdate) != 1 || pairedUpdate[0].RunningTool != "bash" {
+		t.Fatalf("paired subscriber should receive runningTool, got %+v", pairedUpdate)
+	}
+	unpairedMsgs := unpaired.list()[unpairedBefore:]
+	var unpairedUpdate []protocol.SessionSummary
+	for _, env := range unpairedMsgs {
+		if env.Type == protocol.TypeSessionsUpdate {
+			unpairedUpdate = decodeSessionsUpdate(t, env)
+		}
+	}
+	if len(unpairedUpdate) != 1 || unpairedUpdate[0].RunningTool != "" {
+		t.Fatalf("unpaired client must not receive runningTool, got %+v (msgs %+v)", unpairedUpdate, unpairedMsgs)
+	}
+	if got := h.ListSessions()[0].RunningTool; got != "" {
+		t.Fatalf("public session summary leaked runningTool: %q", got)
+	}
+	_, welcome := h.RegisterClient("late", (&fakePeer{}).send)
+	if len(welcome.Sessions) != 1 || welcome.Sessions[0].RunningTool != "" {
+		t.Fatalf("welcome payload leaked runningTool: %+v", welcome.Sessions)
+	}
+}
+
+func lastSessionsUpdate(t *testing.T, envs []protocol.Envelope) []protocol.SessionSummary {
+	t.Helper()
+	var out []protocol.SessionSummary
+	for _, env := range envs {
+		if env.Type == protocol.TypeSessionsUpdate {
+			out = decodeSessionsUpdate(t, env)
+		}
+	}
+	return out
+}
+
+func decodeSessionsUpdate(t *testing.T, env protocol.Envelope) []protocol.SessionSummary {
+	t.Helper()
+	payload, err := protocol.DecodePayload[protocol.SessionsUpdatePayload](env.Payload)
+	if err != nil {
+		t.Fatalf("decode sessions.update: %v", err)
+	}
+	return payload.Sessions
 }
 
 func TestCommandCatalogReachesOnlyTheRequester(t *testing.T) {

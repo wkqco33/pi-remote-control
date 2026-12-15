@@ -39,7 +39,9 @@ export class PromptRouter {
 		}
 		const { accepted, dropped } = this.acceptImages(images);
 		if (dropped > 0) {
-			const msg = `Excluded ${dropped} image(s) exceeding limits (max ${this.options.config.maxImages} images, ${Math.round(this.options.config.maxImageBytes / (1024 * 1024))}MB each).`;
+			const maxMb = this.options.config.maxImageBytes / (1024 * 1024);
+			const limitLabel = Number.isInteger(maxMb) ? String(maxMb) : maxMb.toFixed(1);
+			const msg = `Excluded ${dropped} image(s) exceeding limits (max ${this.options.config.maxImages} images, ${limitLabel}MB each).`;
 			if (!route.text.trim() && accepted.length === 0) {
 				this.emitResult("image", { ok: false, message: msg });
 				return;
@@ -112,7 +114,15 @@ export class PromptRouter {
 
 	private acceptImages(images: readonly PromptImage[] = []): { accepted: PromptImage[]; dropped: number } {
 		const { maxImages, maxImageBytes } = this.options.config;
-		const accepted = images.slice(0, maxImages).filter((image) => Math.ceil((image.data.length * 3) / 4) <= maxImageBytes);
+		const maxEncodedPerImage = Math.ceil(maxImageBytes / 3) * 4;
+		const maxEncodedTotal = maxEncodedPerImage * maxImages;
+		const accepted: PromptImage[] = [];
+		let encodedTotal = 0;
+		for (const image of images.slice(0, maxImages)) {
+			if (image.data.length > maxEncodedPerImage || encodedTotal + image.data.length > maxEncodedTotal) continue;
+			accepted.push(image);
+			encodedTotal += image.data.length;
+		}
 		return { accepted, dropped: images.length - accepted.length };
 	}
 

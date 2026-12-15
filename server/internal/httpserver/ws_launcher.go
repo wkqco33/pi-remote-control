@@ -51,12 +51,12 @@ func (s *Server) handleLauncherWS(w http.ResponseWriter, r *http.Request) {
 	}
 	if !tokenMatchesAny(s.tokens(), hello.ServerToken, s.cfg.DevNoAuth) {
 		s.authFailures.Add(1)
-		s.limiter.recordFailure(ip)
+		s.limiter.recordFailure(rateLimitKey(ip, "ws-launcher"))
 		s.logger.Warn("launcher auth failed", "launcherId", hello.LauncherID, "host", clipLog(hello.Host, maxLoggedID), "remoteAddr", ip)
 		s.sendWSError(conn, "", "unauthorized", "invalid server token")
 		return
 	}
-	s.limiter.reset(ip)
+	s.limiter.reset(rateLimitKey(ip, "ws-launcher"))
 	release()
 	_ = conn.SetReadDeadline(time.Time{})
 

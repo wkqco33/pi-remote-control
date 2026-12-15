@@ -8,7 +8,7 @@
 
 ## 구조
 
-- `server/` — Go `1.24+` 릴레이 서버 및 웹 UI 테스트(`server/webtest/`)
+- `server/` — Go `1.26.1+` 릴레이 서버 및 웹 UI 테스트(`server/webtest/`)
 - `extension/` — Node `22.19+` pi 확장 (`src/core/`, `src/client/`, `src/launcher/`, `src/index.ts`)
 - `scripts/` — Cross-language E2E 및 브라우저 smoke 스크립트
 - `Taskfile.yml` — 전체 빌드·테스트·E2E 오케스트레이션

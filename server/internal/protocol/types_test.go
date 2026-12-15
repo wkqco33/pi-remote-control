@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -117,5 +118,79 @@ func TestIsClientCommand(t *testing.T) {
 		if got := IsClientCommand(tt.msgType); got != tt.want {
 			t.Errorf("IsClientCommand(%q) = %v, want %v", tt.msgType, got, tt.want)
 		}
+	}
+}
+
+func TestValidClientID(t *testing.T) {
+	valid := []string{"web-1", "browser-abc_123", "a.b_c:d", "x"}
+	for _, id := range valid {
+		if !ValidClientID(id) {
+			t.Errorf("ValidClientID(%q) = false, want true", id)
+		}
+	}
+	long := make([]byte, MaxClientIDLen+1)
+	for i := range long {
+		long[i] = 'a'
+	}
+	invalid := []string{"", "a b", "a/b", "<script>", "세션", string(long)}
+	for _, id := range invalid {
+		if ValidClientID(id) {
+			t.Errorf("ValidClientID(%q) = true, want false", id)
+		}
+	}
+}
+
+func TestAgentHelloValidateBounds(t *testing.T) {
+	base := AgentHelloPayload{
+		SessionID:        "s1",
+		SessionName:      "name",
+		Host:             "host",
+		Cwd:              "/repo",
+		Branch:           "main",
+		Model:            "small",
+		ModelRef:         "acme/small",
+		ThinkingLevel:    "low",
+		ExtensionVersion: "1.2.3",
+		State:            "idle",
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid hello rejected: %v", err)
+	}
+	tooLong := func(n int) string { return strings.Repeat("x", n) }
+	cases := []struct {
+		name string
+		edit func(*AgentHelloPayload)
+	}{
+		{"invalid sessionId", func(h *AgentHelloPayload) { h.SessionID = "bad id" }},
+		{"sessionName", func(h *AgentHelloPayload) { h.SessionName = tooLong(MaxSessionNameLen + 1) }},
+		{"host", func(h *AgentHelloPayload) { h.Host = tooLong(MaxHostLen + 1) }},
+		{"cwd", func(h *AgentHelloPayload) { h.Cwd = tooLong(MaxCwdLen + 1) }},
+		{"branch", func(h *AgentHelloPayload) { h.Branch = tooLong(MaxBranchLen + 1) }},
+		{"model", func(h *AgentHelloPayload) { h.Model = tooLong(MaxModelLen + 1) }},
+		{"modelRef", func(h *AgentHelloPayload) { h.ModelRef = tooLong(MaxModelRefLen + 1) }},
+		{"thinkingLevel", func(h *AgentHelloPayload) { h.ThinkingLevel = tooLong(MaxThinkingLevelLen + 1) }},
+		{"extensionVersion", func(h *AgentHelloPayload) { h.ExtensionVersion = tooLong(MaxExtensionVersionLen + 1) }},
+		{"state", func(h *AgentHelloPayload) { h.State = tooLong(MaxStateLen + 1) }},
+		{"nul host", func(h *AgentHelloPayload) { h.Host = "host\x00" }},
+	}
+	for _, tc := range cases {
+		hello := base
+		tc.edit(&hello)
+		if err := hello.Validate(); err == nil {
+			t.Errorf("%s: expected validation error", tc.name)
+		}
+	}
+}
+
+func TestSessionStateValidateBounds(t *testing.T) {
+	valid := SessionStatePayload{State: "busy", SessionName: "n", Branch: "b", Model: "m", ModelRef: "p/m", ThinkingLevel: "high", RunningTool: "bash"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid state rejected: %v", err)
+	}
+	if err := (SessionStatePayload{State: "busy", ModelRef: strings.Repeat("m", MaxModelRefLen+1)}).Validate(); err == nil {
+		t.Fatal("oversized modelRef accepted")
+	}
+	if err := (SessionStatePayload{State: "idle", RunningTool: strings.Repeat("t", MaxRunningToolLen+1)}).Validate(); err == nil {
+		t.Fatal("oversized runningTool accepted")
 	}
 }

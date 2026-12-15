@@ -3,23 +3,21 @@
  * Thin adapter binding pi ExtensionAPI events to WsClient + RemoteBridge.
  */
 
-import { readFileSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RemoteBridge, type RemoteHost } from "./client/remote-bridge.js";
 import { isReplaceReason, storeHandoff, takeHandoff } from "./client/session-handoff.js";
 import { WsClient } from "./client/ws-client.js";
-import {
-	expandHomePath,
-	parseTokenFileContent,
-	type RemoteControlConfig,
-} from "./config.js";
+import type { RemoteControlConfig } from "./config.js";
 import { loadExtensionConfig } from "./config-loader.js";
-import { buildWorkDigest, parseGitBranch, parseGitNumstat } from "./core/digest.js";
+import { buildWorkDigest, parseGitNumstat } from "./core/digest.js";
 import { buildHistorySnapshot, type RawSessionEntry } from "./core/history.js";
-import { formatError, formatLogEntries, RingLogger } from "./core/logger.js";
-import { formatFooterLabel, formatStatusReport } from "./core/status.js";
+import { formatError, RingLogger } from "./core/logger.js";
+import { EXTENSION_VERSION } from "./extension-info.js";
+import { readGitBranch, runGit } from "./git-info.js";
+import { NEW_SESSION_COMMAND, registerRemoteCommands, RELOAD_COMMAND } from "./remote-commands.js";
+import { loadTokenFile } from "./token-file.js";
+import { formatFooterLabel } from "./core/status.js";
 import {
 	decideRemoteToolAccess,
 	needsApproval,
@@ -29,20 +27,7 @@ import {
 } from "./core/tool-policy.js";
 
 const EXTENSION_KEY = "remote-control";
-const RELOAD_COMMAND = "remote-reload";
-const NEW_SESSION_COMMAND = "remote-new";
 const UPDATE_TIMEOUT_MS = 5 * 60_000;
-
-/** Read at load time, so a reload reports the version that is actually running. */
-function readExtensionVersion(): string | undefined {
-	try {
-		const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: string };
-		return manifest.version;
-	} catch {
-		return undefined;
-	}
-}
-const EXTENSION_VERSION = readExtensionVersion();
 
 async function loadServerToken(config: RemoteControlConfig, warnings: string[]): Promise<string> {
 	const envToken = process.env[config.tokenEnv]?.trim();
@@ -52,23 +37,7 @@ async function loadServerToken(config: RemoteControlConfig, warnings: string[]):
 	if (!config.tokenFile) {
 		return "";
 	}
-	const resolvedPath = expandHomePath(config.tokenFile, homedir());
-	try {
-		if (process.platform !== "win32") {
-			const info = await stat(resolvedPath);
-			if ((info.mode & 0o077) !== 0) {
-				warnings.push(`tokenFile (${resolvedPath}) should have 0600 permissions`);
-			}
-		}
-		const raw = await readFile(resolvedPath, "utf8");
-		return parseTokenFileContent(raw);
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "ENOENT") {
-			warnings.push(`tokenFile error (${resolvedPath}): ${error instanceof Error ? error.message : String(error)}`);
-		}
-		return "";
-	}
+	return loadTokenFile(config.tokenFile, { warnings });
 }
 
 export default async function remoteControlExtension(pi: ExtensionAPI): Promise<void> {
@@ -83,18 +52,8 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 	let currentBranch: string | undefined;
 	const toolStartTimes = new Map<string, number>();
 
-	async function runGit(cwd: string, args: readonly string[]): Promise<string | null> {
-		try {
-			const res = await pi.exec("git", ["-C", cwd, ...args], { timeout: 5_000 });
-			return res.code === 0 ? res.stdout : null;
-		} catch {
-			return null;
-		}
-	}
-
 	async function refreshBranch(cwd: string): Promise<string | undefined> {
-		const out = await runGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
-		currentBranch = out ? parseGitBranch(out) : undefined;
+		currentBranch = await readGitBranch(pi, cwd);
 		return currentBranch;
 	}
 
@@ -108,62 +67,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 		return `ephemeral-${process.pid}`;
 	}
 
-	pi.registerCommand("remote", {
-		description: "Control pi-remote-control relay connection (status, logs, disconnect, digest, auto, help)",
-		handler: async (args, ctx) => {
-			const [sub = "status", value] = args.trim().split(/\s+/).filter(Boolean);
-			if (sub === "status" || sub === "doctor") {
-				if (!bridge) {
-					ctx.ui.notify("remote-control: not initialized.", "warning");
-					return;
-				}
-				ctx.ui.notify(formatStatusReport(bridge.statusSnapshot()), "info");
-				return;
-			}
-			if (sub === "logs") {
-				const count = value ? Number.parseInt(value, 10) : 25;
-				const limit = Number.isFinite(count) && count > 0 ? count : 25;
-				ctx.ui.notify(formatLogEntries(logger.recent(limit)), "info");
-				return;
-			}
-			if (sub === "disconnect") {
-				const count = bridge?.disconnectAll() ?? 0;
-				ctx.ui.notify(`remote-control: revoked ${count} paired client(s).`, "info");
-				return;
-			}
-			if (sub === "digest") {
-				await bridge?.emitDigest();
-				ctx.ui.notify("remote-control: digest pushed.", "info");
-				return;
-			}
-			if (sub === "auto" && (value === "on" || value === "off")) {
-				if (!bridge) {
-					ctx.ui.notify("remote-control: not initialized.", "warning");
-					return;
-				}
-				bridge.setAutoApprove(value === "on", "local terminal");
-				return;
-			}
-			ctx.ui.notify("Usage: /remote [status|doctor|logs [n]|digest|disconnect|auto on|auto off]", "info");
-		},
-	});
-
-	// Only a command context can reload. The relay reaches it through /reload,
-	// while other extension commands stay unavailable from the web.
-	pi.registerCommand(RELOAD_COMMAND, {
-		description: "Reload pi (used by the remote /reload command)",
-		handler: async (_args, ctx) => {
-			await ctx.reload();
-		},
-	});
-
-	// Same reason: only a command context can replace the session.
-	pi.registerCommand(NEW_SESSION_COMMAND, {
-		description: "Start a new pi session (used by the remote /new command)",
-		handler: async (_args, ctx) => {
-			await ctx.newSession();
-		},
-	});
+	registerRemoteCommands(pi, { bridge: () => bridge, logger });
 
 	pi.on("session_start", async (event, ctx) => {
 		sessionCtx = ctx;
@@ -269,7 +173,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 			},
 			getDigest: async () => {
 				const branch = await refreshBranch(ctx.cwd);
-				const numstat = await runGit(ctx.cwd, ["diff", "--numstat", "HEAD"]);
+				const numstat = await runGit(pi, ctx.cwd, ["diff", "--numstat", "HEAD"]);
 				const changes = numstat ? parseGitNumstat(numstat) : undefined;
 				return buildWorkDigest({
 					sessionName: pi.getSessionName(),

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_REMOTE_CONFIG } from "../config.js";
-import type { WireEnvelope } from "../core/protocol.js";
+import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_REMOTE_CONFIG } from "../config.js";
+import type { PromptImage, WireEnvelope } from "../core/protocol.js";
 import { RemoteBridge, type RemoteHost, type TransportSink } from "./remote-bridge.js";
 
 function makeHarness(
@@ -10,9 +10,10 @@ function makeHarness(
 ) {
 	const sent: WireEnvelope[] = [];
 	const notices: string[] = [];
-	const prompts: Array<{ text: string; deliverAs?: string; expand?: boolean }> = [];
+	const prompts: Array<{ text: string; deliverAs?: string; expand?: boolean; images?: readonly PromptImage[] }> = [];
 	const calls: string[] = [];
 	let idx = 0;
+	let now = 1000;
 	const randSeq = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.9, 0.8, 0.7, 0.0, 0.9, 0.8];
 
 	const sink: TransportSink = {
@@ -31,7 +32,12 @@ function makeHarness(
 		...(extra.usage ? { contextUsage: extra.usage } : {}),
 		isIdle: () => extra.idle ?? true,
 		sendPrompt: (text, opts) =>
-			prompts.push({ text, deliverAs: opts?.deliverAs, ...(opts?.expandPromptTemplates ? { expand: true } : {}) }),
+			prompts.push({
+				text,
+				deliverAs: opts?.deliverAs,
+				...(opts?.expandPromptTemplates ? { expand: true } : {}),
+				...(opts?.images ? { images: opts.images } : {}),
+			}),
 		listCommands: () => [
 			{ name: "review", source: "prompt", description: "Review sk-ant-api03-1234567890abcdef" },
 			{ name: "remote", source: "extension" },
@@ -54,7 +60,7 @@ function makeHarness(
 		notify: (text) => notices.push(text),
 		getHistory: () => [{ role: "user", text: "hi" }],
 		getDigest: async () => "digest md",
-		now: () => 1000,
+		now: () => now,
 		random: () => randSeq[idx++ % randSeq.length] ?? 0,
 	};
 	const bridge = new RemoteBridge({
@@ -63,7 +69,7 @@ function makeHarness(
 		sink,
 		...(extra.trusted ? { initialTrustedClients: extra.trusted } : {}),
 	});
-	return { bridge, sent, notices, prompts, calls, host };
+	return { bridge, sent, notices, prompts, calls, host, advance: (ms: number) => { now += ms; } };
 }
 
 describe("RemoteBridge", () => {
@@ -226,25 +232,115 @@ describe("RemoteBridge", () => {
 		expect(sent.at(-1)).toMatchObject({ type: "pair.required", clientId: "web-2" });
 	});
 
-	it("coalesces stream deltas and keeps them ahead of later frames", () => {
+	it("coalesces stream deltas, redacts split secrets, and keeps order", () => {
 		vi.useFakeTimers();
 		try {
 			const { bridge, sent } = makeHarness(false);
 			bridge.emitStreamDelta("thinking", "hm");
 			bridge.emitStreamDelta("text", "sk-ant-api03-12345678");
 			bridge.emitStreamDelta("text", "90abcdef done");
+			// Thinking flushes on the kind switch; text keeps its tail withheld.
 			expect(sent.map((e) => e.payload)).toEqual([{ kind: "thinking", delta: "hm" }]);
 			bridge.emitToolStart("tc-1", "bash");
-			expect(sent.map((e) => e.type)).toEqual(["stream.delta", "stream.delta", "tool.start"]);
-			expect(JSON.stringify(sent[1])).toContain("[redacted:anthropic-key]");
+			expect(sent.map((e) => e.type)).toEqual(["stream.delta", "tool.start"]);
+
+			bridge.emitStreamDelta("text", " and some more text ".repeat(6));
+			vi.advanceTimersByTime(50);
+			const deltas = sent
+				.filter((e) => e.type === "stream.delta")
+				.map((e) => (e.payload as { delta: string }).delta)
+				.join("");
+			expect(deltas).not.toContain("1234567890abcdef");
+			expect(deltas).toContain("[redacted:anthropic-key]");
 
 			bridge.emitStreamDelta("text", "tail");
 			vi.advanceTimersByTime(50);
-			expect(sent.at(-1)).toMatchObject({ type: "stream.delta", payload: { delta: "tail" } });
-			expect(sent).toHaveLength(4);
+			expect(sent.at(-1)).toMatchObject({ type: "stream.delta", payload: { kind: "text" } });
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("does not send history items to unpaired browsers", async () => {
+		const { bridge, sent } = makeHarness(true);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		const snapshot = sent.find((e) => e.type === "history.snapshot");
+		expect(snapshot?.payload).toMatchObject({ paired: false, items: [] });
+		expect(JSON.stringify(snapshot)).not.toContain('"text":"hi"');
+
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "123456" });
+		sent.length = 0;
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		expect(sent.find((e) => e.type === "history.snapshot")?.payload).toMatchObject({
+			paired: true,
+			items: [{ role: "user", text: "hi" }],
+		});
+	});
+
+	it("locks out a client after bad attempts without issuing another code until TTL", async () => {
+		const { bridge, sent, notices, advance } = makeHarness(true);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		for (let i = 0; i < 3; i++) {
+			await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "000000" });
+		}
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: false, error: "locked" } });
+		const noticeCount = notices.length;
+
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "123456" });
+		expect(notices).toHaveLength(noticeCount);
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: false, error: "locked" } });
+
+		advance(301_000);
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "000000" });
+		expect(notices).toHaveLength(noticeCount + 1);
+		expect(sent.at(-1)?.type).toBe("pair.required");
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "123456" });
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: true } });
+	});
+
+	it("cools down expired pairing challenges before issuing a new code", async () => {
+		const { bridge, sent, notices, advance } = makeHarness(true);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		advance(300_001);
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "000000" });
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: false, error: "expired" } });
+		const noticeCount = notices.length;
+		await bridge.handleServerMessage({ type: "pair.submit", clientId: "web-1", code: "000000" });
+		expect(notices).toHaveLength(noticeCount);
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: false, error: "locked" } });
+		advance(30_001);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-1" });
+		expect(notices).toHaveLength(noticeCount + 1);
+	});
+
+	it("caps pairing attempts across clients", async () => {
+		const { bridge, notices, sent } = makeHarness(true);
+		for (let i = 0; i < 30; i++) {
+			const clientId = `web-${i}`;
+			await bridge.handleServerMessage({ type: "history.request", clientId });
+			await bridge.handleServerMessage({ type: "pair.submit", clientId, code: "000000" });
+		}
+		expect(notices).toHaveLength(30);
+		await bridge.handleServerMessage({ type: "history.request", clientId: "web-late" });
+		expect(notices).toHaveLength(30);
+		expect(sent.at(-1)).toMatchObject({ type: "pair.result", payload: { ok: false, error: "locked" } });
+	});
+
+	it("accepts images within the per-image limit and drops oversized ones", async () => {
+		const { bridge, prompts } = makeHarness(false);
+		const encodedLimit = Math.ceil(DEFAULT_MAX_IMAGE_BYTES / 3) * 4;
+		const okData = "A".repeat(encodedLimit);
+		const tooBig = "A".repeat(encodedLimit + 4);
+		await bridge.handleServerMessage({
+			type: "prompt.send",
+			clientId: "web-1",
+			text: "look",
+			images: [
+				{ mediaType: "image/png", data: okData },
+				{ mediaType: "image/png", data: tooBig },
+			],
+		});
+		expect(prompts[0]?.images).toHaveLength(1);
 	});
 
 	it("sends only a redacted, bounded Bash command with tool.start", () => {

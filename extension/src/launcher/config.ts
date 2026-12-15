@@ -6,7 +6,8 @@
 import { readFile } from "node:fs/promises";
 import { homedir, hostname as osHostname } from "node:os";
 import { isAbsolute, join, parse, resolve } from "node:path";
-import { expandHomePath, parseTokenFileContent } from "../config.js";
+import { expandHomePath } from "../config.js";
+import { loadTokenFile } from "../token-file.js";
 
 export interface LauncherConfig {
 	readonly serverUrl: string;
@@ -176,13 +177,10 @@ export async function loadLauncherConfig(
 export async function resolveLauncherToken(
 	config: Pick<LauncherConfig, "tokenEnv" | "tokenFile">,
 	env: Record<string, string | undefined> = process.env,
+	warnings?: string[],
 ): Promise<string> {
 	const fromEnv = env[config.tokenEnv]?.trim();
 	if (fromEnv) return fromEnv;
 	if (!config.tokenFile) return "";
-	try {
-		return parseTokenFileContent(await readFile(config.tokenFile, "utf8"));
-	} catch {
-		return "";
-	}
+	return loadTokenFile(config.tokenFile, { ...(warnings ? { warnings } : {}) });
 }

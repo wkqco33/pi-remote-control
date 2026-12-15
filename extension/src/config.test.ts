@@ -49,4 +49,10 @@ describe("remote config", () => {
 		expect(parseTokenFileContent('{"serverToken":"alt-secret"}\n')).toBe("alt-secret");
 		expect(parseTokenFileContent("   \n")).toBe("");
 	});
+
+	it("ignores malformed JSON token files with a warning", () => {
+		const warnings: string[] = [];
+		expect(parseTokenFileContent('{"token": "broken"', warnings)).toBe("");
+		expect(warnings.join(" ")).toContain("malformed JSON");
+	});
 });

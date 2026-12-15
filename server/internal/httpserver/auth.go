@@ -172,7 +172,7 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &cookie)
 		s.logger.Info("browser signed out", "remoteAddr", ip, "origin", origin)
 	} else {
-		if !s.limiter.allow(ip) {
+		if !s.limiter.allow(rateLimitKey(ip, "browser-auth")) {
 			s.rateLimited.Add(1)
 			s.logger.Warn("browser auth rate limited", "remoteAddr", ip, "origin", origin)
 			w.Header().Set("Retry-After", "60")
@@ -181,12 +181,12 @@ func (s *Server) handleBrowserAuth(w http.ResponseWriter, r *http.Request) {
 		}
 		if !tokenMatchesAny(s.tokens(), extractBearerToken(r), s.cfg.DevNoAuth) {
 			s.authFailures.Add(1)
-			s.limiter.recordFailure(ip)
+			s.limiter.recordFailure(rateLimitKey(ip, "browser-auth"))
 			s.logger.Warn("browser auth failed", "remoteAddr", ip, "origin", origin)
 			http.Error(w, "invalid server token", http.StatusUnauthorized)
 			return
 		}
-		s.limiter.reset(ip)
+		s.limiter.reset(rateLimitKey(ip, "browser-auth"))
 		// Sign with the token the browser presented, so dropping a previous token
 		// also invalidates the cookies it issued.
 		if signer := matchedToken(s.tokens(), extractBearerToken(r)); signer != "" {

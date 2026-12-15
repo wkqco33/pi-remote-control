@@ -53,7 +53,9 @@ func agentHello(token string) protocol.Envelope {
 func TestRateLimitedBeforeUpgrade(t *testing.T) {
 	srv, ts, wsBase := newGuardServer(t)
 	for i := 0; i < defaultAuthFailureLimit; i++ {
-		srv.limiter.recordFailure("127.0.0.1")
+		for _, scope := range []string{"ws-agent", "ws-client"} {
+			srv.limiter.recordFailure(rateLimitKey("127.0.0.1", scope))
+		}
 	}
 	for _, path := range []string{"/ws/agent", "/ws/client"} {
 		resp, err := http.Get(ts.URL + path)
