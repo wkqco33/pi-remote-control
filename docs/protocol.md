@@ -34,6 +34,8 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - `tool.end`: `{ toolCallId, toolName, isError, durationMs }`
 - `approval.request`: `{ requestId, toolCallId, toolName, timeoutMs, command?, shared? }`. `command`에는 `tool.start`와 같은 마스킹과 길이 제한을 적용합니다. `shared: true`는 같은 요청에 터미널에서도 응답할 수 있음을 뜻합니다. 대기 중인 요청은 `history.request`를 받을 때 남은 시간과 함께 같은 `requestId`로 다시 보냅니다.
 - `approval.resolved`: `{ requestId, approved, reason: "user"|"auto"|"timeout"|"cancelled" }`
+- `ui.request`: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title, message?, options?, placeholder?, prefill?, timeoutMs, shared? }`. 확장의 `ctx.ui` 대화상자를 웹으로 전달합니다. 제목·메시지·선택지·입력값은 비밀값을 마스킹하고 길이를 제한합니다(`title` 256, `message` 2,000, `options` 50개·각 256, `placeholder` 256, `prefill` 8,000자). `shared: true`는 같은 요청에 터미널에서도 응답할 수 있음을 뜻합니다. 대기 중인 요청은 `history.request`를 받을 때 남은 시간과 함께 같은 `requestId`로 다시 보냅니다.
+- `ui.resolved`: `{ requestId, reason: "user"|"timeout"|"cancelled" }`. 응답이 오거나 타임아웃·연결 해제·턴 중단으로 대화상자가 닫히면 보냅니다.
 - `digest.snapshot`: `{ markdown }`
 - `commands.snapshot`: `{ commands: [{ name, description?, source: "builtin"|"prompt"|"skill" }], models: ["provider/id"], thinkingLevels }`. 최상위 `clientId`로 지정된 구독자에게만 전달하며 리플레이 버퍼에 저장하지 않습니다.
 - `command.result`: `{ command, ok, message }`. 기본 명령의 결과나 명령을 거절한 이유입니다.
@@ -63,6 +65,7 @@ All WebSocket messages are UTF-8 JSON frames using a shared `Envelope`:
 - `turn.abort`: `{ sessionId }`
 - `session.spawn`: `{ launcherId, cwd, requestId }`. 세션 단위가 아니므로 `HandleClientCommand`를 거치지 않고 해당 런처로 전달되며(최상위 `clientId`는 요청 클라이언트로 설정), 결과는 `spawn.result`로 돌아옵니다. `requestId`는 1~64자(영숫자 `._:-`)입니다. `cwd`는 UTF-8로 인코딩한 경로가 1~1,024바이트여야 하며 NUL을 포함할 수 없습니다. 감사 로그에는 `launcherId`, `cwd`(잘라서 기록), `requestId`만 남기고 토큰은 남기지 않으며, `pi_remote_client_commands_total{type="session.spawn"}`으로 집계합니다.
 - `approval.response`: `{ sessionId, requestId, approved }`
+- `ui.response`: `{ sessionId, requestId, cancelled?, confirmed?, value? }`. `confirm`은 `confirmed`, `select`/`input`/`editor`는 `value`, 취소는 `cancelled: true`로 응답합니다. 페어링을 요구하는 세션은 페어링한 클라이언트만 응답할 수 있습니다.
 - `approval.mode`: `{ sessionId, autoApprove }`. 에이전트의 자동 승인 모드를 변경합니다. 페어링을 요구하는 세션은 페어링한 클라이언트만 변경할 수 있습니다.
 - `digest.request`: `{ sessionId }`
 - `commands.request`: `{ sessionId }`. 페어링을 요구하는 세션은 페어링한 클라이언트에만 목록을 보냅니다.

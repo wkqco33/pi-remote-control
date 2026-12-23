@@ -9,6 +9,7 @@
     "pair.submit",
     "prompt.send",
     "turn.abort",
+    "ui.response",
     "session.spawn"
   ],
   "maxSessionIdLen": 128,

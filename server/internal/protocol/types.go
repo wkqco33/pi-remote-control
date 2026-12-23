@@ -32,6 +32,9 @@ const (
 	TypeApprovalResponse = "approval.response"
 	TypeApprovalMode     = "approval.mode"
 	TypeApprovalResolved = "approval.resolved"
+	TypeUIRequest        = "ui.request"
+	TypeUIResponse       = "ui.response"
+	TypeUIResolved       = "ui.resolved"
 	TypeCommandsRequest  = "commands.request"
 	TypeCommandsSnapshot = "commands.snapshot"
 	TypeCommandResult    = "command.result"
@@ -203,6 +206,17 @@ type ApprovalModePayload struct {
 	AutoApprove bool   `json:"autoApprove"`
 }
 
+// UIResponsePayload answers an extension UI dialog bridged to the web.
+// At most one of Confirmed (confirm dialogs) or Value (select/input/editor)
+// carries the answer; Cancelled means the dialog was dismissed.
+type UIResponsePayload struct {
+	SessionID string  `json:"sessionId,omitempty"`
+	RequestID string  `json:"requestId"`
+	Cancelled bool    `json:"cancelled,omitempty"`
+	Confirmed *bool   `json:"confirmed,omitempty"`
+	Value     *string `json:"value,omitempty"`
+}
+
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -218,6 +232,7 @@ var ClientCommandTypes = []string{
 	TypePairSubmit,
 	TypePromptSend,
 	TypeTurnAbort,
+	TypeUIResponse,
 	TypeSessionSpawn,
 }
 

@@ -473,4 +473,52 @@ describe("RemoteBridge", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("bridges UI prompts to paired browsers and cancels them on disconnect", async () => {
+		const { bridge, sent } = makeHarness(true, "off", { trusted: ["paired"] });
+		const pending = bridge.requestUiPrompt("confirm", "Run rm -rf?", {
+			details: { message: "destructive command" },
+		});
+		const request = sent.find((e) => e.type === "ui.request")?.payload as { requestId: string };
+		expect(request).toMatchObject({ kind: "confirm", title: "Run rm -rf?", message: "destructive command", timeoutMs: 300000 });
+
+		await bridge.handleServerMessage({
+			type: "ui.response",
+			clientId: "unpaired",
+			requestId: request.requestId,
+			confirmed: true,
+		});
+		expect(sent.filter((e) => e.type === "ui.resolved")).toHaveLength(0);
+
+		await bridge.handleServerMessage({
+			type: "ui.response",
+			clientId: "paired",
+			requestId: request.requestId,
+			confirmed: true,
+		});
+		await expect(pending).resolves.toMatchObject({ answered: true, cancelled: false, confirmed: true });
+		expect(sent.at(-1)).toMatchObject({ type: "ui.resolved", payload: { requestId: request.requestId, reason: "user" } });
+
+		const pending2 = bridge.requestUiPrompt("select", "Pick", { details: { options: ["a", "b"] } });
+		bridge.onConnectionStatus("disconnected");
+		await expect(pending2).resolves.toMatchObject({ answered: false, cancelled: true, reason: "cancelled" });
+	});
+
+	it("repeats pending UI prompts on history.request and times them out safely", async () => {
+		vi.useFakeTimers();
+		try {
+			const { bridge, sent } = makeHarness(false);
+			const pending = bridge.requestUiPrompt("input", "Name?", {
+				details: { placeholder: "value" },
+				timeoutMs: 5000,
+			});
+			await bridge.handleServerMessage({ type: "history.request", clientId: "web-2" });
+			expect(sent.filter((e) => e.type === "ui.request")).toHaveLength(2);
+			vi.advanceTimersByTime(5000);
+			await expect(pending).resolves.toMatchObject({ answered: false, cancelled: true, reason: "timeout" });
+			expect(sent.at(-1)).toMatchObject({ type: "ui.resolved", payload: { reason: "timeout" } });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

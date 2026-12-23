@@ -6,6 +6,7 @@
 import { homedir, hostname } from "node:os";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { RemoteBridge, type RemoteHost } from "./client/remote-bridge.js";
+import { installUiPromptBridge } from "./client/ui-bridge.js";
 import { isReplaceReason, storeHandoff, takeHandoff } from "./client/session-handoff.js";
 import { WsClient } from "./client/ws-client.js";
 import type { RemoteControlConfig } from "./config.js";
@@ -44,6 +45,8 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 	let sessionCtx: ExtensionContext | null = null;
 	let wsClient: WsClient | null = null;
 	let bridge: RemoteBridge | null = null;
+	let restoreUiBridge: (() => void) | null = null;
+	let directConfirm: ExtensionContext["ui"]["confirm"] | null = null;
 	const logger = new RingLogger({ capacity: 200 });
 	let remoteTurn = false;
 	let lastPrompt = "";
@@ -225,6 +228,17 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 			},
 		});
 
+		// Capture the unwrapped confirm for the extension's own tool approval dialogs so
+		// they do not get bridged a second time as generic UI prompts.
+		directConfirm = ctx.ui.confirm;
+		if (ctx.hasUI) {
+			restoreUiBridge = installUiPromptBridge(ctx.ui, {
+				mode: ctx.mode,
+				remoteUiPrompt: config.remoteUiPrompt,
+				request: (kind, title, options) => bridge!.requestUiPrompt(kind, title, options),
+				warn: (message, detail) => logger.warn(message, detail),
+			});
+		}
 		bridge = new RemoteBridge({
 			config,
 			host,
@@ -249,6 +263,9 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 				Date.now(),
 			);
 		}
+		restoreUiBridge?.();
+		restoreUiBridge = null;
+		directConfirm = null;
 		bridge?.stop();
 		wsClient?.stop();
 		bridge = null;
@@ -336,7 +353,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 		const allowMessage = `Allow '${event.toolName}' on remote turn?`;
 		if (remoteToolApproval === "web" || remoteToolApproval === "both") {
 			const confirmInTerminal = remoteToolApproval === "both" && ctx.mode === "tui"
-				? (signal: AbortSignal) => ctx.ui.confirm(
+				? (signal: AbortSignal) => (directConfirm ?? ctx.ui.confirm)(
 					"Remote tool call",
 					`${allowMessage} You can also respond from the web UI.`,
 					{ signal },
@@ -349,7 +366,7 @@ export default async function remoteControlExtension(pi: ExtensionAPI): Promise<
 			approved = outcome.approved;
 			declineReason = outcome.reason;
 		} else if (remoteToolApproval === "local") {
-			approved = await ctx.ui.confirm("Remote tool call", allowMessage);
+			approved = await (directConfirm ?? ctx.ui.confirm)("Remote tool call", allowMessage);
 		}
 		if (approved) return undefined;
 		return { block: true, reason: remoteToolDeclinedReason(event.toolName, declineReason) };

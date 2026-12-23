@@ -1,30 +1,40 @@
 (function (global) {
   "use strict";
 
-  // Tells the user about approvals that are waiting while the tab is hidden.
-  // Only sessions opened in this tab are subscribed, so only they are reported.
+  // Tells the user about approvals and UI prompts that are waiting while the
+  // tab is hidden. Only sessions opened in this tab are subscribed, so only
+  // they are reported.
 
-  function waiting(views, approvals) {
+  function waiting(views, approvals, uiPrompts) {
     const found = [];
     for (const view of views) {
-      const request = !approvals.isAuto(view) && approvals.current(view);
-      if (request) found.push({ view, request });
+      const approval = !approvals.isAuto(view) && approvals.current(view);
+      if (approval) {
+        found.push({ view, request: approval, kind: "approval" });
+        continue;
+      }
+      const prompt = uiPrompts?.current(view);
+      if (prompt) found.push({ view, request: prompt, kind: "prompt" });
     }
     return found;
   }
 
-  function createNotifier({ approvals, views, button, onOpen }) {
+  function createNotifier({ approvals, uiPrompts, views, button, onOpen }) {
     const baseTitle = document.title;
     const announced = new Set();
     const supported = () => "Notification" in global;
 
-    function announce({ view, request }) {
+    function announce({ view, request, kind }) {
       if (announced.has(request.requestId) || !supported() || global.Notification.permission !== "granted") return;
       try {
-        const notification = new global.Notification("Tool approval requested", {
-          body: `${request.toolName || "Tool"} is waiting in pi remote.`,
-          tag: request.requestId,
-        });
+        const isPrompt = kind === "prompt";
+        const notification = new global.Notification(
+          isPrompt ? "User input requested" : "Tool approval requested",
+          {
+            body: `${isPrompt ? (request.title || "pi") : (request.toolName || "Tool")} is waiting in pi remote.`,
+            tag: request.requestId,
+          },
+        );
         notification.onclick = () => {
           global.focus();
           onOpen(view);
@@ -37,9 +47,10 @@
     }
 
     function refresh() {
-      const pending = waiting(views(), approvals);
+      const pending = waiting(views(), approvals, uiPrompts);
       const hidden = document.hidden;
-      const next = hidden && pending.length ? `(${pending.length}) Approval needed · ${baseTitle}` : baseTitle;
+      const need = pending[0]?.kind === "prompt" ? "Input needed" : "Approval needed";
+      const next = hidden && pending.length ? `(${pending.length}) ${need} · ${baseTitle}` : baseTitle;
       if (document.title !== next) document.title = next;
       if (hidden) pending.forEach(announce);
       button.classList.toggle("hidden", !supported() || global.Notification.permission !== "default");

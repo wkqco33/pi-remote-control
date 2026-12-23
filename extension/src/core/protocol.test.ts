@@ -41,4 +41,46 @@ describe("parseServerEnvelope", () => {
 			approved: true,
 		});
 	});
+
+	it("parses ui.response answers and drops malformed ones", () => {
+		const confirm = JSON.stringify({
+			type: "ui.response",
+			clientId: "web-1",
+			payload: { requestId: "uip-1", confirmed: true },
+		});
+		expect(parseServerEnvelope(confirm)).toEqual({
+			type: "ui.response",
+			clientId: "web-1",
+			requestId: "uip-1",
+			confirmed: true,
+		});
+		const value = JSON.stringify({
+			type: "ui.response",
+			clientId: "web-1",
+			payload: { requestId: "uip-2", value: "option-a" },
+		});
+		expect(parseServerEnvelope(value)).toEqual({
+			type: "ui.response",
+			clientId: "web-1",
+			requestId: "uip-2",
+			value: "option-a",
+		});
+		const cancelled = JSON.stringify({
+			type: "ui.response",
+			clientId: "web-1",
+			payload: { requestId: "uip-3", cancelled: true, value: 7 },
+		});
+		expect(parseServerEnvelope(cancelled)).toEqual({
+			type: "ui.response",
+			clientId: "web-1",
+			requestId: "uip-3",
+			cancelled: true,
+		});
+		expect(
+			parseServerEnvelope(JSON.stringify({ type: "ui.response", clientId: "web-1", payload: { value: "x" } })),
+		).toBeNull();
+		expect(
+			parseServerEnvelope(JSON.stringify({ type: "ui.response", payload: { requestId: "uip-4" } })),
+		).toBeNull();
+	});
 });

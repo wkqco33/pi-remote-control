@@ -7,7 +7,7 @@
   function create(summary, thread) {
     return {
       id: summary.sessionId, summary, thread, scroll: null, draft: "",
-      mode: "followUp", images: [], loading: true, approvals: [], localAuto: false,
+      mode: "followUp", images: [], loading: true, approvals: [], uiPrompts: [], localAuto: false,
     };
   }
 
@@ -25,6 +25,7 @@
       view.paired = undefined;
       clearPairing(view);
       view.approvals = [];
+      view.uiPrompts = [];
       view.digest = "";
       view.digestOpen = false;
       // A reloaded or updated extension may offer other models and commands.

@@ -18,6 +18,7 @@
       sessionView,
       sessionList,
       approvals,
+      uiPrompts,
       notifier,
       pairing,
       newSessionConfirm,
@@ -149,11 +150,53 @@
       }
     }
 
+    function renderUiPromptBanner() {
+      const active = getActive();
+      const prompt = controllable(active) ? uiPrompts.current(active) : null;
+      const seconds = prompt ? Math.ceil((prompt.expiresAt - Date.now()) / 1000) : 0;
+      const banner = byId("ui-prompt-banner");
+      hide("ui-prompt-banner", seconds <= 0);
+      if (seconds <= 0) {
+        banner.dataset.requestId = "";
+        return;
+      }
+      if (banner.dataset.requestId !== prompt.requestId) {
+        banner.dataset.requestId = prompt.requestId;
+        banner.dataset.kind = prompt.kind;
+        label("ui-prompt-title", prompt.title || "User input requested");
+        const message = typeof prompt.message === "string" ? prompt.message : "";
+        hide("ui-prompt-message", !message);
+        label("ui-prompt-message", message);
+        const isSelect = prompt.kind === "select";
+        hide("ui-prompt-select-field", !isSelect);
+        if (isSelect) {
+          const select = byId("ui-prompt-select");
+          select.replaceChildren(...(prompt.options || []).map((option) => {
+            const item = document.createElement("option");
+            item.value = option;
+            item.textContent = option;
+            return item;
+          }));
+        }
+        const isText = prompt.kind === "input" || prompt.kind === "editor";
+        hide("ui-prompt-text-field", !isText);
+        if (isText) {
+          const input = byId("ui-prompt-input");
+          input.value = prompt.kind === "input" ? "" : (prompt.prefill || "");
+          input.placeholder = prompt.placeholder || "";
+        }
+        label("btn-ui-prompt-answer", prompt.kind === "confirm" ? "Confirm" : "Send");
+      }
+      hide("ui-prompt-shared", prompt.shared !== true);
+      label("ui-prompt-countdown", `(${seconds}s)`);
+    }
+
     // Banners also run on a timer because codes and approvals expire.
     function renderBanners() {
       notifier.refresh();
       pairing.render();
       renderApprovalBanner();
+      renderUiPromptBanner();
     }
 
     function renderDigest() {
@@ -182,6 +225,7 @@
       renderEmptyState,
       renderActive,
       renderApprovalBanner,
+      renderUiPromptBanner,
       renderBanners,
       renderDigest,
     };

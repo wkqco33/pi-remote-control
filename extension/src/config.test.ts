@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { expandHomePath, parseRemoteConfig, parseTokenFileContent, resolveRemoteConfig } from "./config.js";
+import {
+	applyProjectConfig,
+	expandHomePath,
+	parseRemoteConfig,
+	parseTokenFileContent,
+	resolveRemoteConfig,
+} from "./config.js";
 
 describe("remote config", () => {
 	it("drops the pairing requirement for sessions started by the launcher", () => {
@@ -54,5 +60,25 @@ describe("remote config", () => {
 		const warnings: string[] = [];
 		expect(parseTokenFileContent('{"token": "broken"', warnings)).toBe("");
 		expect(warnings.join(" ")).toContain("malformed JSON");
+	});
+
+	it("bridges UI dialogs by default and validates the UI prompt settings", () => {
+		const defaults = resolveRemoteConfig({}, {});
+		expect(defaults.remoteUiPrompt).toBe("both");
+		expect(defaults.uiPromptTimeoutMs).toBe(300_000);
+
+		const parsed = parseRemoteConfig({ remoteUiPrompt: "web", uiPromptTimeoutMs: 10_000 });
+		expect(parsed.config.remoteUiPrompt).toBe("web");
+		expect(parsed.config.uiPromptTimeoutMs).toBe(10_000);
+		expect(parseRemoteConfig({ remoteUiPrompt: "always" }).config.remoteUiPrompt).toBeUndefined();
+		expect(parseRemoteConfig({ uiPromptTimeoutMs: 100 }).config.uiPromptTimeoutMs).toBeUndefined();
+	});
+
+	it("lets a project make UI prompts stricter but never web-only", () => {
+		const base = resolveRemoteConfig({}, {});
+		expect(applyProjectConfig(base, { remoteUiPrompt: "web" }).config.remoteUiPrompt).toBe("both");
+		expect(applyProjectConfig(base, { remoteUiPrompt: "off" }).config.remoteUiPrompt).toBe("off");
+		expect(applyProjectConfig(base, { uiPromptTimeoutMs: 30_000 }).config.uiPromptTimeoutMs).toBe(30_000);
+		expect(applyProjectConfig(base, { uiPromptTimeoutMs: 600_000 }).config.uiPromptTimeoutMs).toBe(300_000);
 	});
 });

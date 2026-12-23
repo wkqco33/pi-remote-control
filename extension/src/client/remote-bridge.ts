@@ -6,17 +6,30 @@
 import type { RemoteControlConfig } from "../config.js";
 import type { CommandInfo } from "../core/commands.js";
 import { formatError, type DiagnosticLogger } from "../core/logger.js";
-import type { DeliverMode, HistoryItem, PromptImage, ServerInboundMessage, WireEnvelope } from "../core/protocol.js";
+import type {
+	DeliverMode,
+	HistoryItem,
+	PromptImage,
+	ServerInboundMessage,
+	UiPromptKind,
+	WireEnvelope,
+} from "../core/protocol.js";
 import { redactBashCommand, redactSecrets } from "../core/redact.js";
 import type { ConnectionStatus, StatusSnapshot } from "../core/status.js";
 import type { BuiltinHost } from "./command-handler.js";
 import type { MaintenanceHost } from "./maintenance.js";
 import { PromptRouter } from "./prompt-router.js";
 import { ApprovalManager, type ApprovalOutcome } from "./remote-approvals.js";
+import {
+	UiPromptManager,
+	type UiPromptOutcome,
+	type UiPromptRequestOptions,
+} from "./remote-prompts.js";
 import { PairingManager } from "./remote-pairing.js";
 import { StreamRedactor, type StreamDelta } from "./stream-redactor.js";
 
 export type { ApprovalOutcome } from "./remote-approvals.js";
+export type { UiPromptOutcome, UiPromptRequestOptions } from "./remote-prompts.js";
 
 /** Mirrors pi's ctx.getContextUsage(); tokens and percent are null right after a compaction. */
 export interface ContextUsageInfo {
@@ -65,6 +78,7 @@ export class RemoteBridge {
 	private readonly sink: TransportSink;
 	private readonly pairing: PairingManager;
 	private readonly approvals: ApprovalManager;
+	private readonly uiPrompts: UiPromptManager;
 	private autoApproveEnabled = false;
 	private runningTool?: string;
 	private readonly redactor = new StreamRedactor();
@@ -104,6 +118,15 @@ export class RemoteBridge {
 				? { warn: (message: string, detail: string) => this.logger?.warn(message, detail) }
 				: {}),
 		});
+		this.uiPrompts = new UiPromptManager({
+			sessionId: this.host.sessionId,
+			timeoutMs: this.config.uiPromptTimeoutMs,
+			now: () => this.host.now(),
+			send: (envelope) => this.send(envelope),
+			...(this.logger
+				? { warn: (message: string, detail: string) => this.logger?.warn(message, detail) }
+				: {}),
+		});
 		this.prompts = new PromptRouter({
 			config: this.config,
 			host: this.host,
@@ -137,6 +160,7 @@ export class RemoteBridge {
 		}
 		if (status === "disconnected" || status === "error") {
 			this.approvals.rejectAll();
+			this.uiPrompts.cancelAll();
 		}
 		this.host.onStateChanged?.(status, this.pairing.trustedCount);
 	}
@@ -148,11 +172,13 @@ export class RemoteBridge {
 	stop(): void {
 		this.flushDeltas(true);
 		this.approvals.rejectAll();
+		this.uiPrompts.cancelAll();
 	}
 
 	disconnectAll(): number {
 		const revokedClients = this.pairing.revokeAll();
 		this.approvals.rejectAll();
+		this.uiPrompts.cancelAll();
 		this.setAutoApprove(false, "local disconnect");
 		this.host.onStateChanged?.(this.sink.currentStatus, 0);
 		if (this.sink.currentStatus === "connected") {
@@ -214,6 +240,7 @@ export class RemoteBridge {
 					this.pairing.issueChallenge(clientId, "pairing_required");
 				} else {
 					this.approvals.resendPending();
+					this.uiPrompts.resendPending();
 				}
 				return;
 			}
@@ -231,6 +258,7 @@ export class RemoteBridge {
 			case "turn.abort":
 				if (!this.pairing.ensureTrusted(msg.clientId)) return;
 				this.approvals.rejectAll();
+				this.uiPrompts.cancelAll();
 				this.host.abort();
 				return;
 			case "digest.request":
@@ -244,6 +272,14 @@ export class RemoteBridge {
 			case "approval.mode":
 				if (!this.pairing.ensureTrusted(msg.clientId)) return;
 				this.setAutoApprove(msg.autoApprove, msg.clientId);
+				return;
+			case "ui.response":
+				if (!this.pairing.ensureTrusted(msg.clientId)) return;
+				this.uiPrompts.respond(msg.requestId, {
+					...(msg.cancelled ? { cancelled: true } : {}),
+					...(msg.confirmed === undefined ? {} : { confirmed: msg.confirmed }),
+					...(msg.value === undefined ? {} : { value: msg.value }),
+				});
 				return;
 			default:
 				return;
@@ -377,5 +413,13 @@ export class RemoteBridge {
 		options: { args?: unknown; confirmInTerminal?: (signal: AbortSignal) => Promise<boolean> } = {},
 	): Promise<ApprovalOutcome> {
 		return this.approvals.request(toolCallId, toolName, { ...options, autoApprove: this.autoApproveEnabled });
+	}
+
+	requestUiPrompt(
+		kind: UiPromptKind,
+		title: string,
+		options: UiPromptRequestOptions = {},
+	): Promise<UiPromptOutcome> {
+		return this.uiPrompts.request(kind, title, options);
 	}
 }

@@ -7,6 +7,15 @@ import { Buffer } from "node:buffer";
 
 export const PROTOCOL_VERSION = 1;
 
+// Bounds for bridged extension UI dialogs; outbound fields are clipped to these.
+export const MAX_UI_TITLE_CHARS = 256;
+export const MAX_UI_MESSAGE_CHARS = 2000;
+export const MAX_UI_OPTIONS = 50;
+export const MAX_UI_OPTION_CHARS = 256;
+export const MAX_UI_PLACEHOLDER_CHARS = 256;
+export const MAX_UI_PREFILL_CHARS = 8000;
+export const MAX_UI_VALUE_CHARS = 64000;
+
 export type AgentState = "idle" | "busy";
 export type DeliverMode = "steer" | "followUp";
 
@@ -57,6 +66,35 @@ export interface ApprovalResponsePayload {
 	readonly approved: boolean;
 }
 
+/** Extension UI dialogs bridged to the web by pi-remote-control. */
+export type UiPromptKind = "confirm" | "select" | "input" | "editor";
+
+export interface UiPromptRequestPayload {
+	readonly requestId: string;
+	readonly kind: UiPromptKind;
+	readonly title: string;
+	readonly message?: string;
+	readonly options?: readonly string[];
+	readonly placeholder?: string;
+	readonly prefill?: string;
+	readonly timeoutMs: number;
+	readonly shared?: true;
+}
+
+export interface UiResponsePayload {
+	readonly requestId: string;
+	readonly cancelled?: boolean;
+	readonly confirmed?: boolean;
+	readonly value?: string;
+}
+
+export type UiPromptResolvedReason = "user" | "timeout" | "cancelled";
+
+export interface UiPromptResolvedPayload {
+	readonly requestId: string;
+	readonly reason: UiPromptResolvedReason;
+}
+
 export interface HistoryRequestPayload {
 	readonly clientId?: string;
 	readonly pairStatusOnly?: boolean;
@@ -75,6 +113,14 @@ export type ServerInboundMessage =
 	| { readonly type: "turn.abort"; readonly clientId: string }
 	| { readonly type: "approval.response"; readonly clientId: string; readonly requestId: string; readonly approved: boolean }
 	| { readonly type: "approval.mode"; readonly clientId: string; readonly autoApprove: boolean }
+	| {
+			readonly type: "ui.response";
+			readonly clientId: string;
+			readonly requestId: string;
+			readonly cancelled?: boolean;
+			readonly confirmed?: boolean;
+			readonly value?: string;
+	  }
 	| { readonly type: "digest.request"; readonly clientId: string }
 	| { readonly type: "commands.request"; readonly clientId: string }
 	| { readonly type: "ping" }
@@ -134,6 +180,21 @@ export function parseServerEnvelope(raw: string): ServerInboundMessage | null {
 		case "approval.mode":
 			if (!clientId || typeof payload.autoApprove !== "boolean") return null;
 			return { type: "approval.mode", clientId, autoApprove: payload.autoApprove };
+		case "ui.response": {
+			if (!clientId || typeof payload.requestId !== "string" || !payload.requestId) return null;
+			const cancelled = payload.cancelled === true;
+			const confirmed = typeof payload.confirmed === "boolean" ? payload.confirmed : undefined;
+			const value =
+				typeof payload.value === "string" ? payload.value.slice(0, MAX_UI_VALUE_CHARS) : undefined;
+			return {
+				type: "ui.response",
+				clientId,
+				requestId: payload.requestId,
+				...(cancelled ? { cancelled: true } : {}),
+				...(confirmed === undefined ? {} : { confirmed }),
+				...(value === undefined ? {} : { value }),
+			};
+		}
 		case "commands.request":
 			return clientId ? { type: "commands.request", clientId } : null;
 		case "digest.request":

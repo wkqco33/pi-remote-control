@@ -94,6 +94,27 @@
         </div>
       </section>
 
+      <section id="ui-prompt-banner" class="banner banner-alert hidden" aria-live="assertive">
+        <div class="banner-text">
+          <strong id="ui-prompt-title">User input requested</strong>
+          <p id="ui-prompt-message" class="ui-prompt-message"></p>
+          <p id="ui-prompt-shared" class="muted hidden">You can respond here or in the pi terminal.</p>
+          <label id="ui-prompt-select-field" class="field hidden" for="ui-prompt-select">
+            <span class="visually-hidden">Choose an option</span>
+            <select id="ui-prompt-select" class="select-sm"></select>
+          </label>
+          <label id="ui-prompt-text-field" class="field hidden" for="ui-prompt-input">
+            <span class="visually-hidden">Your answer</span>
+            <textarea id="ui-prompt-input" rows="2"></textarea>
+          </label>
+          <p><span id="ui-prompt-countdown" class="muted"></span></p>
+        </div>
+        <div class="banner-actions">
+          <button id="btn-ui-prompt-answer" class="btn btn-primary btn-sm" type="button">Confirm</button>
+          <button id="btn-ui-prompt-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+        </div>
+      </section>
+
       <section id="digest-panel" class="digest-panel hidden" aria-labelledby="digest-title">
         <div class="digest-header d-flex align-items-center justify-content-between">
           <h2 id="digest-title">Work digest</h2>
@@ -183,6 +204,7 @@
   <script src="/ws.js"></script>
   <script src="/conversation.js"></script>
   <script src="/approval.js"></script>
+  <script src="/ui-prompt.js"></script>
   <script src="/notify.js"></script>
   <script src="/sessions.js"></script>
   <script src="/commands.js"></script>

@@ -194,3 +194,24 @@ func TestSessionStateValidateBounds(t *testing.T) {
 		t.Fatal("oversized runningTool accepted")
 	}
 }
+
+func TestUIResponsePayloadRoundTrip(t *testing.T) {
+	if !IsClientCommand(TypeUIResponse) {
+		t.Fatal("ui.response must be a client command")
+	}
+	confirmed := true
+	env, err := NewEnvelope(TypeUIResponse, "sess-1", UIResponsePayload{
+		RequestID: "uip-1",
+		Confirmed: &confirmed,
+	})
+	if err != nil {
+		t.Fatalf("NewEnvelope failed: %v", err)
+	}
+	payload, err := DecodePayload[UIResponsePayload](env.Payload)
+	if err != nil {
+		t.Fatalf("DecodePayload failed: %v", err)
+	}
+	if payload.RequestID != "uip-1" || payload.Confirmed == nil || !*payload.Confirmed || payload.Cancelled {
+		t.Fatalf("unexpected payload: %#v", payload)
+	}
+}

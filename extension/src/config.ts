@@ -5,6 +5,8 @@
 
 import type { RemoteToolApproval, RemoteToolPolicy } from "./core/tool-policy.js";
 
+export type RemoteUiPrompt = "off" | "web" | "both";
+
 export interface RemoteControlConfig {
 	readonly serverUrl: string;
 	readonly tokenEnv: string;
@@ -16,6 +18,9 @@ export interface RemoteControlConfig {
 	readonly remoteToolPolicy: RemoteToolPolicy;
 	readonly remoteToolApproval: RemoteToolApproval;
 	readonly approvalTimeoutMs: number;
+	/** Which extension UI dialogs (confirm/select/input/editor) are bridged to the web. */
+	readonly remoteUiPrompt: RemoteUiPrompt;
+	readonly uiPromptTimeoutMs: number;
 	/** Which extensions `/update` may update. Any value but "off" also allows `/reload`. */
 	readonly remoteUpdate: "off" | "self" | "all";
 	readonly maxImageBytes: number;
@@ -38,6 +43,8 @@ export const DEFAULT_REMOTE_CONFIG: RemoteControlConfig = {
 	remoteToolPolicy: "unrestricted",
 	remoteToolApproval: "off",
 	approvalTimeoutMs: 60_000,
+	remoteUiPrompt: "both",
+	uiPromptTimeoutMs: 300_000,
 	remoteUpdate: "off",
 	maxImageBytes: DEFAULT_MAX_IMAGE_BYTES,
 	maxImages: DEFAULT_MAX_IMAGES,
@@ -85,6 +92,12 @@ export function parseRemoteConfig(raw: unknown): ParsedConfigResult {
 	if (obj.remoteUpdate === "off" || obj.remoteUpdate === "self" || obj.remoteUpdate === "all") {
 		out.remoteUpdate = obj.remoteUpdate;
 	}
+	if (obj.remoteUiPrompt === "off" || obj.remoteUiPrompt === "web" || obj.remoteUiPrompt === "both") {
+		out.remoteUiPrompt = obj.remoteUiPrompt;
+	}
+	if (typeof obj.uiPromptTimeoutMs === "number" && obj.uiPromptTimeoutMs >= 5_000 && obj.uiPromptTimeoutMs <= 3_600_000) {
+		out.uiPromptTimeoutMs = obj.uiPromptTimeoutMs;
+	}
 	if (typeof obj.approvalTimeoutMs === "number" && obj.approvalTimeoutMs >= 5_000 && obj.approvalTimeoutMs <= 300_000) {
 		out.approvalTimeoutMs = obj.approvalTimeoutMs;
 	}
@@ -113,6 +126,8 @@ export function resolveRemoteConfig(
 
 const POLICY_STRICTNESS: Record<RemoteToolPolicy, number> = { unrestricted: 0, "read-only": 1, "no-tools": 2 };
 const APPROVAL_STRICTNESS: Record<RemoteToolApproval, number> = { off: 0, both: 1, web: 2, local: 3 };
+// Higher means less exposure to remote answers: a project may tighten but never force web-only prompts.
+const UI_PROMPT_STRICTNESS: Record<RemoteUiPrompt, number> = { web: 0, both: 1, off: 2 };
 
 type ProjectRule<Key extends keyof RemoteControlConfig> = (
 	value: RemoteControlConfig[Key],
@@ -125,7 +140,9 @@ const PROJECT_RULES: { readonly [Key in keyof RemoteControlConfig]?: ProjectRule
 	remoteToolPolicy: (value, current) => POLICY_STRICTNESS[value] >= POLICY_STRICTNESS[current],
 	remoteToolApproval: (value, current) =>
 		(value !== "both" || current === "both") && APPROVAL_STRICTNESS[value] >= APPROVAL_STRICTNESS[current],
+	remoteUiPrompt: (value, current) => UI_PROMPT_STRICTNESS[value] >= UI_PROMPT_STRICTNESS[current],
 	approvalTimeoutMs: (value, current) => value <= current,
+	uiPromptTimeoutMs: (value, current) => value <= current,
 	pairingTtlMs: (value, current) => value <= current,
 };
 

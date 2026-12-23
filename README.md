@@ -77,7 +77,8 @@ pi install git:github.com/wkqco33/pi-remote-control
 | `requirePairing` | `true`로 켜기 |
 | `remoteToolPolicy` | 같거나 더 엄격한 값 (`unrestricted` < `read-only` < `no-tools`) |
 | `remoteToolApproval` | 같거나 더 엄격한 값 (`off` < `both` < `web` < `local`). `both`를 켜려면 사용자 설정에서 지정 |
-| `approvalTimeoutMs`, `pairingTtlMs` | 같거나 더 짧은 값 |
+| `remoteUiPrompt` | 같거나 더 엄격한 값 (`web` < `both` < `off`). 프로젝트에서 `web`만 켜는 것은 불가 |
+| `approvalTimeoutMs`, `uiPromptTimeoutMs`, `pairingTtlMs` | 같거나 더 짧은 값 |
 
 `serverUrl`, `tokenEnv`, `tokenFile` 등 나머지 값은 프로젝트 설정에서 무시하고 경고합니다. `PI_REMOTE_CONFIG`를 지정하면 그 파일만 읽으며 모든 값을 적용합니다.
 
@@ -100,6 +101,8 @@ pi install git:github.com/wkqco33/pi-remote-control
 | `remoteToolPolicy` | `unrestricted` | 원격 턴 도구 제한 (`unrestricted` \| `read-only` \| `no-tools`) |
 | `remoteToolApproval` | `off` | 원격 턴 비읽기전용 도구 승인. `local`은 터미널, `web`은 웹, `both`는 웹과 터미널에서 응답 |
 | `approvalTimeoutMs` | `60000` | `web`, `both` 도구 승인 대기 제한 시간 (ms) |
+| `remoteUiPrompt` | `both` | 확장 대화상자(`ctx.ui.confirm/select/input/editor`)를 웹으로 전달 (`off` \| `web` \| `both`). `both`는 로컬 터미널에서도 같이 표시하고 먼저 응답한 쪽을 사용 |
+| `uiPromptTimeoutMs` | `300000` | 웹으로 전달한 대화상자 대기 제한 시간 (ms). 만료되면 안전한 기본값(거부/취소)으로 진행 |
 | `remoteUpdate` | `off` | 웹의 `/update`, `/reload` 허용 (`off` \| `self` \| `all`). 프로젝트 설정에서는 지정 불가 |
 
 ### 3. 웹에서 세션 작업하기
@@ -111,6 +114,8 @@ pi install git:github.com/wkqco33/pi-remote-control
 사용자 설정에 `"remoteToolApproval": "both"`를 지정하면 원격 턴의 도구 승인 요청이 웹과 `pi` 터미널에 함께 표시됩니다. 먼저 선택한 승인이나 거절이 적용되고 양쪽 요청이 닫힙니다. 웹 런처로 시작한 세션에서는 웹에서 응답할 수 있습니다.
 
 `remoteToolApproval`이 `web` 또는 `both`일 때 `Auto-approve`를 켜면, 브라우저를 닫아도 `pi` 확장이 `remoteToolPolicy`가 허용하는 원격 도구를 자동 승인합니다. 모드는 `/remote auto off`, `/remote disconnect`, `pi` 세션 종료로 해제됩니다.
+
+확장이 `ctx.ui.confirm/select/input/editor`로 사용자 확인을 요청하면(예: 파괴적 명령 가드) 그 대화상자도 웹 배너로 표시됩니다. 기본값 `remoteUiPrompt: "both"`에서는 로컬 `pi` 터미널에도 함께 표시되고 먼저 응답한 쪽이 적용됩니다. 웹 런처로 시작한 `--mode rpc` 세션은 터미널 대화상자가 없으므로 웹에서만 응답합니다. `Auto-approve`는 이 대화상자를 자동 승인하지 않으며, 응답이 없으면 `uiPromptTimeoutMs` 후 거부/취소로 진행합니다.
 
 승인이 필요한데 탭이 가려져 있으면 탭 제목에 대기 건수를 표시합니다. 승인 배너의 `Enable alerts`를 누르면 브라우저 알림도 받습니다. 알림은 HTTPS나 `localhost`에서 동작하며, 해당 탭에서 열어 본 세션에만 적용됩니다.
 

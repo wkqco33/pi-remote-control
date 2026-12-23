@@ -47,7 +47,8 @@ pi install npm:@wkqco33/pi-remote-control
 **보안 참고**
 
 - 이 기능은 릴레이 토큰을 가진 사람에게 허용 루트 아래에서 `pi`를 실행할 권한을 줍니다. `roots`를 필요한 프로젝트 폴더로 좁게 잡으세요(`/`는 경고만 하고 허용됩니다).
-- 자식은 터미널이 없는 `--mode rpc`라 페어링 코드나 `remoteToolApproval: "local"` 승인 창을 볼 수 없습니다. `autoPair: false`인데 `requirePairing: true`이면 페어링할 수 없는 세션이 생깁니다. `autoPair: true`이면 프로젝트 설정이 페어링을 다시 켜도 `PI_REMOTE_LAUNCHED=1`이 우선합니다.
+- 자식은 터미널이 없는 `--mode rpc`라 페어링 코드나 `remoteToolApproval: "local"` 승인 창을 터미널에서 볼 수 없습니다. `autoPair: false`인데 `requirePairing: true`이면 페어링할 수 없는 세션이 생깁니다. `autoPair: true`이면 프로젝트 설정이 페어링을 다시 켜도 `PI_REMOTE_LAUNCHED=1`이 우선합니다.
+- `--mode rpc` 세션의 확장 대화상자(`ctx.ui.confirm/select/input/editor`)는 터미널 대신 웹 배너로 전달됩니다(`remoteUiPrompt` 기본값 `both`). 응답이 없으면 `uiPromptTimeoutMs` 후 안전한 기본값으로 진행합니다.
 - `PI_REMOTE_LAUNCHED=1`은 자식이 띄우는 하위 프로세스(예: 에이전트가 실행한 `pi`)에도 상속됩니다.
 - `launcherId`는 기본값이 호스트명이라 컨테이너처럼 호스트명이 겹치는 머신이 있으면 서로 쫓아냅니다(나중에 접속한 쪽이 이깁니다). 머신마다 고유한 `launcherId`를 지정하세요. 릴레이 토큰이 있으면 누구나 같은 ID로 접속해 런처를 교체할 수 있습니다.
 - 런처를 종료하면 직접 자식에게만 신호를 보냅니다. 자식이 시작한 하위 프로세스는 남을 수 있습니다.

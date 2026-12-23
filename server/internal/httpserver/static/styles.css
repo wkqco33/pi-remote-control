@@ -243,6 +243,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.ui-prompt-message { margin: var(--s1) 0 0; white-space: pre-wrap; }
+#ui-prompt-banner select, #ui-prompt-banner textarea {
+  width: 100%;
+  max-width: 100%;
+  margin-top: var(--s2);
+  color: var(--text);
+}
+#ui-prompt-banner textarea { font: inherit; }
 .inline-form, .banner-actions {
   display: flex;
   align-items: center;

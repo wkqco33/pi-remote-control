@@ -42,14 +42,16 @@
     onStatus: updateConnection,
     onEnvelope: (env) => {
       handleEnvelope(env);
-      if (env.type.startsWith("approval.")) notifier.refresh();
+      if (env.type.startsWith("approval.") || env.type.startsWith("ui.")) notifier.refresh();
     },
   });
   const conversation = window.PiConversation;
   const approvals = window.PiApproval;
+  const uiPrompts = window.PiUiPrompt;
   const sessionList = window.PiSessionList;
   const notifier = window.PiNotifier.create({
     approvals,
+    uiPrompts,
     views: () => views.values(),
     button: byId("btn-enable-alerts"),
     onOpen: (view) => { if (view.summary) selectSession(view.summary); },
@@ -75,6 +77,7 @@
     sessionView,
     sessionList,
     approvals,
+    uiPrompts,
     notifier,
     pairing,
     newSessionConfirm,
@@ -94,6 +97,7 @@
     renderEmptyState,
     renderActive,
     renderApprovalBanner,
+    renderUiPromptBanner,
     renderBanners,
     renderDigest,
   } = renderer;
@@ -246,6 +250,12 @@
       case "approval.resolved":
         approvals.resolve(view, payload.requestId);
         break;
+      case "ui.request":
+        uiPrompts.add(view, env);
+        break;
+      case "ui.resolved":
+        uiPrompts.resolve(view, payload.requestId);
+        break;
       case "commands.snapshot":
         view.catalog = payload;
         if (view === active) renderModel();
@@ -290,6 +300,18 @@
     renderActive();
   }
 
+  function respondUiPrompt(cancelled) {
+    const pending = uiPrompts.current(active);
+    if (!controllable(active) || !pending) return;
+    const response = { cancelled };
+    if (!cancelled) {
+      if (pending.kind === "confirm") response.confirmed = true;
+      else if (pending.kind === "select") response.value = byId("ui-prompt-select").value;
+      else response.value = byId("ui-prompt-input").value;
+    }
+    if (uiPrompts.respond(active, pending.requestId, response, sendTo)) renderBanners();
+  }
+
   byId("active-session-sub").onclick = () => {
     byId("active-session-sub").classList.toggle("is-expanded");
   };
@@ -297,6 +319,8 @@
   byId("btn-auto-approve-tool").onclick = () => setAutoApprove(true);
   byId("btn-reject-tool").onclick = () => respondApproval(false);
   byId("btn-auto-approve").onclick = () => setAutoApprove(!approvals.isAuto(active));
+  byId("btn-ui-prompt-answer").onclick = () => respondUiPrompt(false);
+  byId("btn-ui-prompt-cancel").onclick = () => respondUiPrompt(true);
   byId("btn-digest").onclick = () => { if (controllable(active)) sendTo(active, "digest.request"); };
   byId("btn-new-session").onclick = () => {
     if (!controllable(active) || active.summary.state === "busy") return;
