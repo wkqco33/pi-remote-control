@@ -1,36 +1,36 @@
-# AGENTS.md — pi-remote-control 개발 가이드
+# AGENTS.md — pi-remote-control development guide
 
-글로벌 지침이나 루트 `AGENTS.md`보다 이 문서가 우선합니다(현재 세션의 사용자 직접 지시는 최우선). 확장(`extension/`)의 패키지 매니저는 `npm`을 사용합니다.
+This document takes precedence over global instructions and the root `AGENTS.md` (direct user instructions in the current session take highest priority). The extension (`extension/`) uses `npm` as its package manager.
 
-## 적용 범위
+## Scope
 
-`pi-remote-control`은 Go 릴레이 서버와 TypeScript pi 확장으로 여러 pi 세션을 브라우저에서 원격 제어·승인하는 프로젝트입니다.
+`pi-remote-control` is a project that remotely controls and approves multiple pi sessions from a browser, using a Go relay server and a TypeScript pi extension.
 
-## 구조
+## Layout
 
-- `server/` — Go `1.26.1+` 릴레이 서버 및 웹 UI 테스트(`server/webtest/`)
-- `extension/` — Node `22.19+` pi 확장 (`src/core/`, `src/client/`, `src/launcher/`, `src/index.ts`)
-- `scripts/` — Cross-language E2E 및 브라우저 smoke 스크립트
-- `Taskfile.yml` — 전체 빌드·테스트·E2E 오케스트레이션
+- `server/` — Go `1.26.1+` relay server and web UI tests (`server/webtest/`)
+- `extension/` — Node `22.19+` pi extension (`src/core/`, `src/client/`, `src/launcher/`, `src/index.ts`)
+- `scripts/` — cross-language E2E and browser smoke scripts
+- `Taskfile.yml` — orchestration for the full build, test, and E2E flow
 
-## 반드시 지킬 계약
+## Contracts that must hold
 
-1. **계층 분리**: `extension/src/core/`는 순수 TypeScript로 유지하며 `node:*`나 `@earendil-works/pi-coding-agent`를 직접 import하지 않습니다.
-2. **런타임 의존성 제로**: `extension/`은 런타임 npm 의존성을 추가하지 않습니다(Node 내장 `WebSocket` 사용).
-3. **보안 불변식**: 쿼리스트링 토큰 전달, 페어링 코드 원격 전송, 설정 파일 내 원문 비밀값 저장을 금지합니다.
+1. **Layer separation**: `extension/src/core/` stays pure TypeScript and does not directly import `node:*` or `@earendil-works/pi-coding-agent`.
+2. **Zero runtime dependencies**: `extension/` adds no runtime npm dependencies (it uses the Node built-in `WebSocket`).
+3. **Security invariants**: never pass tokens in query strings, send pairing codes remotely, or store plaintext secrets in config files.
 
-## 검증 및 커밋
+## Verification and commits
 
 ```bash
 task check         # Go test/vet/build + web test + extension check + E2E + smoke
 ```
 
-`extension/`만 수정해 단독 검증할 때:
+To verify only `extension/` in isolation:
 
 ```bash
 cd extension && npm run check && npm run pack:check
 ```
 
-- 커밋 전 변경 범위에 맞는 게이트(`task check` 또는 `extension`의 `npm run check`)를 통과해야 합니다.
-- 커밋 메시지는 영어 Conventional Commits 접두사(`feat:`, `fix:`, `test:`, `docs:`, `chore:`) + 한국어 설명을 사용합니다(예: `feat(server): 세션 목록 필터 추가`).
-- 자세한 수동 명령과 PR 기준은 `CONTRIBUTING.md`를 참고하세요.
+- Before committing, the gate matching your change scope (`task check` or `npm run check` in `extension`) must pass.
+- Write commit messages in Korean with an English Conventional Commits prefix (`feat:`, `fix:`, `test:`, `docs:`, `chore:`) (e.g. `feat(server): 세션 목록 필터 추가`).
+- See `CONTRIBUTING.md` for detailed manual commands and PR criteria.
