@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect id="bg" x="2" y="2" width="60" height="60" rx="15" style="fill:#275b43" />
+  <g id="pi-glyph">
+    <path id="pi-bar" d="M13 24.5 H45" style="fill:none;stroke:#ffffff;stroke-width:6.5;stroke-linecap:round" />
+    <path id="pi-left" d="M22.5 24.5 V43.5 C22.5 47 20.5 49.5 17.5 50.5" style="fill:none;stroke:#ffffff;stroke-width:6.5;stroke-linecap:round;stroke-linejoin:round" />
+    <path id="pi-right" d="M36.5 24.5 V44 C36.5 47.8 39 50 42.5 50 C44 50 45.2 49.6 46 49" style="fill:none;stroke:#ffffff;stroke-width:6.5;stroke-linecap:round;stroke-linejoin:round" />
+  </g>
+  <circle id="remote-dot" cx="50" cy="14" r="5" style="fill:#a5dcb9" />
+</svg>

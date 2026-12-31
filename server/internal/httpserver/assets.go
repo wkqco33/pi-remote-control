@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var assetReference = regexp.MustCompile(`(src|href)="(/[^"?]+\.(?:js|css))"`)
+var assetReference = regexp.MustCompile(`(src|href)="(/[^"?]+\.(?:js|css|svg|ico))"`)
 
 // newStaticHandler serves the Web UI so that browsers and CDNs never mix files
 // from two releases: index.html names every script and stylesheet with a hash
